@@ -796,3 +796,11 @@ def test_several_sites_are_booked_side_by_side(monkeypatch):
 
     assert [c.site for c in codes] == ["a", "b", "c"]  # order kept, duplicate dropped
     assert peak[0] == 3 and _time.monotonic() - started < 0.5
+
+
+def test_the_wider_handicap_lines_translate_to_sportybet():
+    for n in (3, 4):
+        minus = sb.translate(f"Handicap -{n}", "Home")
+        plus = sb.translate(f"Handicap +{n}", "Away")
+        assert minus == ("14", f"hcp=0:{n}", "1711")   # (marketId, specifier, outcomeId)
+        assert plus == ("14", f"hcp={n}:0", "1713")

@@ -90,10 +90,11 @@ const AI_PICKS_LEAGUES = [
 // page's own dropdown, grouped and searchable rather than two flat chip
 // rows capped at twelve markets total.
 const DEFAULT_MARKET_PRESET: MarketPreset = {
-  label: "Default (match result, double chance, draw no bet, O/U 1.5, handicap up to 2 goals)",
+  label: "Default (match result, double chance, draw no bet, O/U 1.5, handicap up to 4 goals)",
   markets: [
     "Match Result", "Double Chance", "Draw No Bet", "Total Goals 1.5",
     "Handicap -1", "Handicap +1", "Handicap -2", "Handicap +2",
+    "Handicap -3", "Handicap +3", "Handicap -4", "Handicap +4",
   ],
 };
 
@@ -181,6 +182,7 @@ const RISK_PRESETS: Record<
     markets: [
       "Match Result", "Double Chance", "Draw No Bet", "Total Goals 1.5",
       "Handicap -1", "Handicap +1", "Handicap -2", "Handicap +2",
+      "Handicap -3", "Handicap +3", "Handicap -4", "Handicap +4",
       "Both Teams To Score", "Total Goals 2.5", "Total Goals 3.5",
     ],
   },

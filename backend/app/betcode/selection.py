@@ -78,8 +78,8 @@ DEFAULT_DAYS_AHEAD = 7
 # probability" comparison against every other market every time and be
 # worthless as a recommendation. This specific set is a product choice
 # (fixed 2026-10, "AI Picks" should only ever lean on these): the handicap
-# lines are ±1 and ±2 -- the registry offers nothing wider (see its
-# HANDICAP_LINES).
+# lines go to ±4, all the registry offers (see its HANDICAP_LINES), and
+# count as one market, so a default slip carries at most one of them.
 # An unusual market is still reachable -- just by asking for it explicitly
 # via criteria.markets, the same as any other specific choice.
 DEFAULT_MARKETS = (
@@ -91,6 +91,10 @@ DEFAULT_MARKETS = (
     "Handicap +1",
     "Handicap -2",
     "Handicap +2",
+    "Handicap -3",
+    "Handicap +3",
+    "Handicap -4",
+    "Handicap +4",
 )
 
 # A ranked slip uses each market for one leg only (see _per_market_cap), so

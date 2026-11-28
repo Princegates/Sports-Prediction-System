@@ -168,12 +168,12 @@ def test_both_clean_sheet_cannot_exceed_either_single_clean_sheet():
     assert both <= by_key[("Away Clean Sheet", "Yes")] + 1e-9
 
 
-def test_handicap_markets_exist_for_lines_up_to_two_goals_only():
+def test_handicap_markets_exist_for_lines_up_to_four_goals_only():
     outcomes = matrix_derived_outcomes(lambda_home=1.6, lambda_away=1.1, matches_available=20)
     markets = {o.market for o in outcomes}
-    # Nothing wider than two goals either way (product rule).
-    assert not {f"Handicap {line}" for line in ("-5", "-4", "-3", "+3", "+4", "+5")} & markets
-    for line in ("-2", "-1", "+1", "+2"):
+    # Nothing wider than four goals either way (product rule, 2026-11; was two).
+    assert not {f"Handicap {line}" for line in ("-6", "-5", "+5", "+6")} & markets
+    for line in ("-4", "-3", "-2", "-1", "+1", "+2", "+3", "+4"):
         assert f"Handicap {line}" in markets
         selections = {o.selection for o in outcomes if o.market == f"Handicap {line}"}
         assert selections == {"Home", "Draw", "Away"}

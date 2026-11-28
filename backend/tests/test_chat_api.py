@@ -452,10 +452,12 @@ def test_generate_selections_uses_the_real_confidence_engine(db_session, auth_he
 
 
 def test_generate_selections_with_no_qualifying_match_says_so_honestly(db_session, auth_headers, fixture_data):
-    """No outcome in this fixture clears a 99% floor -- the assistant must
-    say that rather than quote a made-up combo."""
+    """No match result in this fixture clears a 99% floor -- the assistant
+    must say that rather than quote a made-up combo. (Named market: with
+    handicap lines out to four goals, a +4 line on a home favourite really is
+    99%+, so "any market" no longer comes up empty.)"""
 
-    body = _ask("give me 5 selections with at least 99% chance", auth_headers)
+    body = _ask("give me 5 match result selections with at least 99% chance", auth_headers)
     assert body["intent"] == "generate_selections"
     assert "nothing" in body["text"].lower()
 

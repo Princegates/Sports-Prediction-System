@@ -111,8 +111,11 @@ _TEAM_GOAL_LINES = ("0.5", "1.5", "2.5", "3.5", "4.5")
 # see HANDICAP_LINES), though SportyBet's market 16 quotes up to 3.5.
 _ASIAN_HANDICAP_LINES = (0.5, 1.5)
 # The 3-way Handicap lines offered -- see the Handicap block below. Shared
-# with the SportyBet connector so the two can't drift apart.
-HANDICAP_LINES = (-2, -1, 1, 2)
+# with the SportyBet connector so the two can't drift apart. Four goals either
+# way (owner's call, 2026-11; was two). The wide lines are near-certain and pay
+# little, so AI Generation counts every handicap line as one market and uses
+# at most one per slip (selection._market_family).
+HANDICAP_LINES = (-4, -3, -2, -1, 1, 2, 3, 4)
 
 _RESULT_SHORT = {"Home": "1", "Draw": "X", "Away": "2"}
 
@@ -224,9 +227,7 @@ def matrix_derived_outcomes(lambda_home: float, lambda_away: float, matches_avai
     # Only full-time is offered -- unlike Draw No Bet and Winning Margin
     # above, bookmakers essentially never quote a half-time handicap, so
     # there's no real-world line to mirror into ht_matrix_derived_outcomes.
-    # Two goals either way at most (product rule, 2026-10): a wider line is
-    # close to a certainty that pays next to nothing, and kept crowding out
-    # real picks.
+    # Lines are HANDICAP_LINES: four goals either way (see there).
     for line in HANDICAP_LINES:
         bucket = {"Home": 0.0, "Draw": 0.0, "Away": 0.0}
         for h in range(max_goals + 1):
