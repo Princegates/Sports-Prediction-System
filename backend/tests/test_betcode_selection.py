@@ -1043,3 +1043,23 @@ def test_jitter_also_varies_feature_every_market_s_choice_of_match(db_session, c
         )
         tops.add(pick.legs[0].match_id)
     assert len(tops) > 1, "every one of 29 different members featured the identical match"
+
+
+def test_a_stored_leg_calibration_corrects_ranking_and_the_floor(db_session, three_matches):
+    """Graded history says Match Result legs claimed at 85-90% landed far less:
+    the corrected numbers are what AI Generation ranks, filters and shows."""
+
+    from app.leg_calibration import LegCalibration
+
+    LegCalibration(curves={"Match Result": [(0.80, 0.70), (0.90, 0.78)]}, legs=500).save(db_session)
+
+    pick = select_legs_by_confidence(db_session, min_probability=0.72, max_legs=3, markets=("Match Result",))
+
+    # 0.90 -> 0.78 and 0.85 -> 0.74 clear the 72% floor; 0.80 -> 0.70 no longer does.
+    assert [round(leg.model_probability, 2) for leg in pick.legs] == [0.78, 0.74]
+    assert pick.candidates_considered == 2
+
+
+def test_with_no_stored_calibration_nothing_changes(db_session, three_matches):
+    pick = select_legs_by_confidence(db_session, min_probability=0.5, max_legs=3, markets=("Match Result",))
+    assert [round(leg.model_probability, 2) for leg in pick.legs] == [0.90, 0.85, 0.80]

@@ -31,7 +31,6 @@ European cups) and by league:
 Output is team-free summary numbers. ``--csv`` adds team names per match.
 """
 
-from __future__ import annotations
 
 import argparse
 import csv
@@ -51,7 +50,9 @@ from sqlalchemy.orm import aliased
 from app.db.models import Match, MatchOdds, Prediction, Team
 from app.db.session import SessionLocal
 from app.odds import MarketPrice, fair_probabilities
+from app.betcode.selection import DEFAULT_MARKETS, DEFAULT_MIN_PROBABILITY
 from app.outcomes.grading import grade_outcome
+from app.outcomes.registry import outcomes_from_prediction
 from app.prediction_models.elo import EUROPEAN_COMPETITIONS
 from app.timeutil import utcnow
 
@@ -119,6 +120,9 @@ class Row:
     lead_hours: float
     base: dict[str, float] = field(default_factory=dict)
     market: dict[str, float] | None = None
+    # AI Generation's markets: (market, selection, probability, landed) for
+    # every selection in them, graded against the result.
+    ai_legs: list[tuple[str, str, float, bool]] = field(default_factory=list)
 
 
 def log_loss(p: dict[str, float], outcome: str) -> float:
@@ -226,6 +230,17 @@ def load(db, since: dt.datetime, until: dt.datetime) -> list[Row]:
             )
         except Exception:  # noqa: BLE001 -- an ungradable market is just skipped
             hit = None
+        ai_legs = []
+        try:
+            for o in outcomes_from_prediction(pred):
+                if o.market not in DEFAULT_MARKETS:
+                    continue
+                landed = grade_outcome(o.market, o.selection, home_score=hs, away_score=as_,
+                                       ht_home_score=match.ht_home_score, ht_away_score=match.ht_away_score)
+                if landed is not None:
+                    ai_legs.append((o.market, o.selection, float(o.probability), bool(landed)))
+        except Exception:  # noqa: BLE001 -- one unreadable prediction must not stop the audit
+            ai_legs = []
         rows.append(Row(
             match_id=match.id, league=match.league, kickoff=match.date, home=home_name, away=away_name,
             outcome=outcome, goals=hs + as_, btts=hs > 0 and as_ > 0, final=final,
@@ -235,6 +250,7 @@ def load(db, since: dt.datetime, until: dt.datetime) -> list[Row]:
             headline_market=pred.global_outcome_market, headline_selection=pred.global_outcome_selection,
             headline_prob=float(pred.global_outcome_probability or 0), headline_hit=hit,
             confidence=pred.confidence or "", lead_hours=(match.date - pred.created_at).total_seconds() / 3600,
+            ai_legs=ai_legs,
         ))
     return rows
 
@@ -437,6 +453,37 @@ def main() -> int:
         acc = sum(1 for r in gr if (get_p(r) >= 0.5) == happened(r)) / len(gr)
         flag = "  <-- worse than base rate" if model_ll > base_ll else ""
         print(f"  {label:20} n={len(gr):5d}  accuracy {acc * 100:5.1f}%  LL {model_ll:.4f}  base-rate LL {base_ll:.4f}{flag}")
+
+    section("5. AI GENERATION: ARE ITS LEGS AS SAFE AS THEY CLAIM?")
+    print(f"  Every selection in AI Generation's markets, by what the site claimed (floor is {DEFAULT_MIN_PROBABILITY:.0%}):")
+    by_market: dict[str, list[tuple[float, bool]]] = defaultdict(list)
+    for r in rows:
+        for market, _sel, p, landed in r.ai_legs:
+            if p >= DEFAULT_MIN_PROBABILITY:
+                by_market[market].append((p, landed))
+    print(f"    {'market':22} {'n':>6} {'claimed':>8} {'landed':>7} {'gap':>6}")
+    for market in DEFAULT_MARKETS:
+        legs = by_market.get(market)
+        if not legs:
+            continue
+        said = statistics.mean(p for p, _ in legs)
+        landed = sum(1 for _, h in legs if h) / len(legs)
+        flag = "  <-- overconfident" if landed - said < -0.03 and len(legs) >= 40 else ""
+        print(f"    {market:22} {len(legs):6d} {said * 100:7.1f}% {landed * 100:6.1f}% {(landed - said) * 100:+5.1f}{flag}")
+    # What AI Generation actually does: the single safest qualifying leg per match.
+    top = []
+    for r in rows:
+        qualifying = [(p, landed, m) for m, _s, p, landed in r.ai_legs if p >= DEFAULT_MIN_PROBABILITY]
+        if qualifying:
+            top.append(max(qualifying))
+    if top:
+        print(f"  Safest qualifying leg per match (what AI Generation picks first), n={len(top)}: "
+              f"claimed {statistics.mean(p for p, _, _ in top) * 100:.1f}%, landed {sum(1 for _, h, _ in top if h) / len(top) * 100:.1f}%")
+        for line in calibration_table([(p, h) for p, h, _ in top], edges=(0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 1.01)):
+            print(line)
+        a_slip = statistics.mean(p for p, _, _ in top) ** 5
+        print(f"  A 5-leg slip of such legs claims about {a_slip * 100:.0f}% to land; at the landed rate it is about "
+              f"{(sum(1 for _, h, _ in top if h) / len(top)) ** 5 * 100:.0f}%.")
 
     if args.csv:
         with open(args.csv, "w", newline="", encoding="utf-8") as fh:

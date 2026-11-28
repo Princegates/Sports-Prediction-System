@@ -1,0 +1,49 @@
+# Weekly: learn how often AI Generation's legs really land, per market.
+#
+# Grades the site's own pre-kickoff predictions against results and stores a
+# per-market correction only if it improves the most recent matches it was
+# not fitted on (see backend/app/leg_calibration.py). Reads matches already in
+# the database -- spends no API requests. Runs Tuesday, after Monday's weekly
+# retrain has settled.
+name: Fit AI Generation leg calibration
+
+on:
+  schedule:
+    - cron: "41 4 * * 2"
+  workflow_dispatch:
+    inputs:
+      save:
+        description: "Store the correction if it improves held-out legs"
+        required: false
+        default: "yes"
+        type: choice
+        options: ["no", "yes"]
+
+jobs:
+  fit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Fit
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          # Through env, never spliced into the script text: see
+          # fit-league-strength.yml for why.
+          SAVE: ${{ github.event_name == 'schedule' && 'yes' || inputs.save }}
+        run: |
+          FLAGS=()
+          [ "$SAVE" = "yes" ] && FLAGS+=(--save)
+          python scripts/fit_leg_calibration.py "${FLAGS[@]}"

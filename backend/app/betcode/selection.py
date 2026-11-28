@@ -50,6 +50,7 @@ market is still reachable by asking for it explicitly.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import hashlib
 import math
@@ -62,6 +63,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.timeutil import utcnow
 from app.db.models import Match, MatchOdds, Prediction
+from app.leg_calibration import LegCalibration
 from app.outcomes.registry import Outcome, find_outcome, outcomes_from_prediction
 
 DEFAULT_MIN_PROBABILITY = 0.65
@@ -148,6 +150,19 @@ def _per_market_cap(max_legs: int, markets: tuple[str, ...]) -> int:
         return MAX_LEGS_PER_MARKET
     families = {_market_family(m) for m in markets}
     return max(MAX_LEGS_PER_MARKET, math.ceil(max_legs / len(families)))
+
+
+def _honest_outcomes(prediction: Prediction, calibration: LegCalibration) -> list[Outcome]:
+    """The prediction's outcomes with each probability corrected to how often
+    that market's legs have really landed at that claim (app.leg_calibration).
+    Filtering, ranking and the number shown all use the corrected value, so a
+    market the model has been overconfident in stops crowding out ones it
+    hasn't. With no stored calibration this is the plain outcome list."""
+
+    outcomes = outcomes_from_prediction(prediction)
+    if not calibration.curves:
+        return outcomes
+    return [dataclasses.replace(o, probability=calibration.apply(o.market, o.probability)) for o in outcomes]
 
 
 # The fixed league pool for "AI Picks" -- the member-facing AI Generation
@@ -374,10 +389,11 @@ def build_candidate_legs(db: Session, criteria: SlipCriteria) -> list[Leg]:
 
     wanted_markets = criteria.markets or DEFAULT_MARKETS
 
+    calibration = LegCalibration.load(db)
     legs: list[Leg] = []
     for match_id, prediction in latest_prediction.items():
         outcomes = [
-            o for o in outcomes_from_prediction(prediction) if o.probability >= criteria.min_probability
+            o for o in _honest_outcomes(prediction, calibration) if o.probability >= criteria.min_probability
         ]
         chosen = _best_priced_outcome(outcomes, wanted_markets, priced_by_match.get(match_id, set()))
         if chosen is None:
@@ -943,10 +959,11 @@ def build_confidence_candidates(
 
     wanted_markets = markets or DEFAULT_MARKETS
 
+    calibration = LegCalibration.load(db)
     legs: list[Leg] = []
     for match_id, prediction in latest_prediction.items():
         outcomes = [
-            o for o in outcomes_from_prediction(prediction)
+            o for o in _honest_outcomes(prediction, calibration)
             if o.probability >= min_probability and (not wanted_markets or o.market in wanted_markets)
         ]
         if not outcomes:
@@ -1309,11 +1326,12 @@ def _build_random_pool(
 
     wanted_markets = markets or DEFAULT_MARKETS
 
+    calibration = LegCalibration.load(db)
     pool: dict[int, list[Leg]] = {}
     for match_id, prediction in latest_prediction.items():
         match = by_id[match_id]
         outcomes = [
-            o for o in outcomes_from_prediction(prediction)
+            o for o in _honest_outcomes(prediction, calibration)
             if o.probability >= min_probability and (not wanted_markets or o.market in wanted_markets)
         ]
         if not outcomes:
