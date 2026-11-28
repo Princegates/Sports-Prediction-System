@@ -27,6 +27,10 @@ _OU_RE = re.compile(r"^(?:HT |2H )?(?:Total|Home|Away) Goals (\d+(?:\.\d+)?)$")
 
 
 # The single-half markets besides Over/Under: "HT Result", "2H Double Chance", ...
+# "Handicap -1" (3-way, whole goals: can land exactly on the line, which is the
+# Draw selection) and "Asian Handicap +0.5" (2-way, half goals: never lands on
+# the line). The line is added to the home side's goals before comparing.
+_HANDICAP_RE = re.compile(r"^(Asian )?Handicap ([+-]\d+(?:\.5)?)$")
 _HALF_MARKET_RE = re.compile(r"^(HT|2H) (Result|Double Chance|Both Teams To Score|Correct Score)$")
 
 
@@ -131,6 +135,20 @@ def grade_outcome(
         if selection not in ("Yes", "No"):
             return None
         return result_or_wins(market, home_score, away_score) == (selection == "Yes")
+
+    handicap = _HANDICAP_RE.match(market)
+    if handicap:
+        # These were offered (four of AI Generation's default markets) but
+        # never graded, so a pick with a handicap leg could only ever settle
+        # as "unresolved" and needed an admin to settle it by hand.
+        margin = home_score + float(handicap.group(2)) - away_score
+        if selection == "Home":
+            return margin > 0
+        if selection == "Away":
+            return margin < 0
+        if selection == "Draw" and not handicap.group(1):
+            return margin == 0
+        return None
 
     ou_match = _OU_RE.match(market)
     if ou_match:

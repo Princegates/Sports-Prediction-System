@@ -220,3 +220,47 @@ def test_first_half_result_or_match_result_needs_the_half_time_score():
 )
 def test_win_to_nil(market, selection, score, expected):
     assert grade_outcome(market, selection, home_score=score[0], away_score=score[1]) is expected
+
+
+# --- Handicap markets: offered by AI Generation, so they must settle ---------
+
+@pytest.mark.parametrize(
+    "market, selection, home, away, expected",
+    [
+        # Handicap -1: home must win by 2+ to cover; by exactly 1 is the Draw.
+        ("Handicap -1", "Home", 2, 0, True),
+        ("Handicap -1", "Draw", 1, 0, True),
+        ("Handicap -1", "Home", 1, 0, False),
+        ("Handicap -1", "Away", 1, 1, True),
+        # Handicap +2: home covers unless it loses by 2 (Draw) or more (Away).
+        ("Handicap +2", "Home", 0, 1, True),
+        ("Handicap +2", "Draw", 0, 2, True),
+        ("Handicap +2", "Away", 0, 3, True),
+        ("Handicap +2", "Home", 0, 3, False),
+        # Asian half lines never land on the line, and have no Draw.
+        ("Asian Handicap -0.5", "Home", 1, 0, True),
+        ("Asian Handicap -0.5", "Away", 0, 0, True),
+        ("Asian Handicap +1.5", "Home", 0, 1, True),
+        ("Asian Handicap +1.5", "Away", 0, 2, True),
+        ("Asian Handicap +1.5", "Draw", 0, 0, None),
+    ],
+)
+def test_handicap_markets_are_graded(market, selection, home, away, expected):
+    assert grade_outcome(market, selection, home_score=home, away_score=away) is expected
+
+
+def test_every_handicap_outcome_the_registry_offers_can_be_graded():
+    """Each match's handicap selections partition the result: exactly one wins."""
+
+    from app.outcomes.registry import matrix_derived_outcomes
+
+    reg = matrix_derived_outcomes(1.4, 1.1, matches_available=10)
+    groups = {}
+    for o in reg:
+        if "Handicap" in o.market:
+            groups.setdefault(o.market, []).append(o.selection)
+    assert groups, "the registry should offer handicap markets"
+    for market, selections in groups.items():
+        for home, away in [(0, 0), (1, 0), (2, 0), (0, 1), (3, 1), (0, 3)]:
+            verdicts = [grade_outcome(market, s, home_score=home, away_score=away) for s in selections]
+            assert verdicts.count(True) == 1 and None not in verdicts, (market, home, away, verdicts)
