@@ -64,7 +64,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.timeutil import utcnow
 from app.db.models import Match, MatchOdds, Prediction
 from app.leg_calibration import LegCalibration
-from app.outcomes.engine import handicaps_the_right_way_round
+from app.outcomes.engine import generation_outcomes
 from app.outcomes.registry import Outcome, find_outcome, outcomes_from_prediction
 
 DEFAULT_MIN_PROBABILITY = 0.65
@@ -97,6 +97,27 @@ DEFAULT_MARKETS = (
     "Handicap -4",
     "Handicap +4",
 )
+
+# AI Generation with no market chosen searches the whole catalog, one leg per
+# market (each goal and handicap line its own market), minus the sure bets: a
+# leg above SURE_BET_CEILING pays next to nothing at any bookmaker, and these
+# lines are near-certain on almost every match.
+SURE_BET_CEILING = 0.93
+SURE_BET_MARKETS = frozenset({
+    "Total Goals 0.5", "Total Goals 5.5", "Total Goals 6.5", "Total Goals 7.5",
+    "Home Goals 3.5", "Home Goals 4.5", "Away Goals 3.5", "Away Goals 4.5",
+    "HT Total Goals 2.5", "HT Total Goals 3.5", "HT Total Goals 4.5",
+    "2H Total Goals 3.5", "2H Total Goals 4.5",
+})
+
+
+def _wanted(o: Outcome, markets: tuple[str, ...], whole_catalog: bool) -> bool:
+    if markets:
+        return o.market in markets
+    if whole_catalog:
+        return o.market not in SURE_BET_MARKETS and o.probability <= SURE_BET_CEILING
+    return o.market in DEFAULT_MARKETS
+
 
 # A ranked slip uses each market for one leg only (see _per_market_cap), so
 # "the safest legs" doesn't mean the same market eight times over --
@@ -162,10 +183,10 @@ def _honest_outcomes(prediction: Prediction, calibration: LegCalibration) -> lis
     that market's legs have really landed at that claim (app.leg_calibration).
     Filtering, ranking and the number shown all use the corrected value, so a
     market the model has been overconfident in stops crowding out ones it
-    hasn't. Handicaps only give the weaker team +goals or the stronger team
-    -goals (see handicaps_the_right_way_round)."""
+    hasn't. The weaker team is only backed with an advantage and the stronger
+    team only to win or win by a margin (see generation_outcomes)."""
 
-    outcomes = handicaps_the_right_way_round(outcomes_from_prediction(prediction))
+    outcomes = generation_outcomes(outcomes_from_prediction(prediction))
     if not calibration.curves:
         return outcomes
     return [dataclasses.replace(o, probability=calibration.apply(o.market, o.probability)) for o in outcomes]
@@ -1006,6 +1027,7 @@ def select_legs_by_confidence(
     exclude_match_ids: frozenset[int] = frozenset(),
     exclude_legs: frozenset[tuple[int, str]] = frozenset(),
     user_salt: int | None = None,
+    whole_catalog: bool = False,
 ) -> ConfidencePick:
     """The no-odds sibling of select_legs: picks up to max_legs matches,
     safest (highest model probability) first, each clearing min_probability
@@ -1025,9 +1047,13 @@ def select_legs_by_confidence(
     pool = _build_random_pool(
         db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, days_ahead=days_ahead,
         date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids, exclude_legs=exclude_legs,
+        whole_catalog=whole_catalog,
     )
     candidates = [max(legs, key=lambda leg: leg.model_probability) for legs in pool.values()]
-    cap = _per_market_cap(max_legs, markets)
+    # Whole catalog (no market chosen): every leg a different market, each
+    # line its own -- never the same market twice on one slip.
+    distinct = whole_catalog and not markets
+    cap = 1 if distinct else _per_market_cap(max_legs, markets)
 
     # Safest first, one leg per match, at most `cap` legs per market. The
     # jitter term only ever reorders legs within MAX_USER_JITTER of each
@@ -1047,7 +1073,7 @@ def select_legs_by_confidence(
     for leg in options:
         if len(chosen) >= max_legs:
             break
-        family = _market_family(leg.market)
+        family = leg.market if distinct else _market_family(leg.market)
         if leg.match_id in used_matches or per_market[family] >= cap:
             continue
         chosen.append(leg)
@@ -1266,6 +1292,7 @@ def _build_random_pool(
     date_to: dt.date | None = None,
     exclude_match_ids: frozenset[int] = frozenset(),
     exclude_legs: frozenset[tuple[int, str]] = frozenset(),
+    whole_catalog: bool = False,
 ) -> dict[int, list[Leg]]:
     """Like build_confidence_candidates, but keyed by match_id with every
     qualifying *market* kept, not collapsed to the single strongest one.
@@ -1330,7 +1357,7 @@ def _build_random_pool(
     ).scalars()
     latest_prediction: dict[int, Prediction] = {p.match_id: p for p in predictions}
 
-    wanted_markets = markets or DEFAULT_MARKETS
+    # See _wanted: chosen markets, else the whole catalog or DEFAULT_MARKETS.
 
     calibration = LegCalibration.load(db)
     pool: dict[int, list[Leg]] = {}
@@ -1338,7 +1365,7 @@ def _build_random_pool(
         match = by_id[match_id]
         outcomes = [
             o for o in _honest_outcomes(prediction, calibration)
-            if o.probability >= min_probability and (not wanted_markets or o.market in wanted_markets)
+            if o.probability >= min_probability and _wanted(o, markets, whole_catalog)
         ]
         if not outcomes:
             continue
@@ -1388,6 +1415,7 @@ def select_random_legs(
     exclude_match_ids: frozenset[int] = frozenset(),
     exclude_legs: frozenset[tuple[int, str]] = frozenset(),
     rng: random.Random | None = None,
+    whole_catalog: bool = False,
 ) -> ConfidencePick:
     """select_legs_by_confidence's random sibling: the same qualifying
     matches (_build_random_pool -- one *match* per leg, a wanted market,
@@ -1410,6 +1438,7 @@ def select_random_legs(
     pool = _build_random_pool(
         db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, days_ahead=days_ahead,
         date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids, exclude_legs=exclude_legs,
+        whole_catalog=whole_catalog,
     )
 
     if not pool:
@@ -1430,13 +1459,32 @@ def select_random_legs(
     # One market drawn per match, not the match's own strongest -- this is
     # the actual fix: the same match can supply a Handicap +3 on one draw
     # and a Double Chance or Match Result on the next.
-    chosen = [rng.choice(pool[match_id]) for match_id in chosen_match_ids]
+    if whole_catalog and not markets:
+        # Whole catalog (no market chosen): every leg a different market. Walk
+        # the matches in random order, each drawing a market no earlier leg
+        # used; a match with none left is skipped for the next one.
+        chosen, used_markets = [], set()
+        for match_id in rng.sample(match_ids, len(match_ids)):
+            if len(chosen) >= size:
+                break
+            fresh = [leg for leg in pool[match_id] if leg.market not in used_markets]
+            if fresh:
+                leg = rng.choice(fresh)
+                chosen.append(leg)
+                used_markets.add(leg.market)
+    else:
+        chosen = [rng.choice(pool[match_id]) for match_id in chosen_match_ids]
 
     combined_probability = 1.0
     for leg in chosen:
         combined_probability *= leg.model_probability
 
     warnings: list[str] = []
+    if whole_catalog and not markets and len(chosen) < size:
+        warnings.append(
+            f"Only {len(chosen)} different markets qualify across these matches right now -- each leg uses a "
+            "different market, so the slip stops there. Lower the accuracy floor or widen the dates for more."
+        )
     if len(match_ids) < min_legs:
         warnings.append(
             f"Only {len(match_ids)} matches clear {min_probability:.0%} right now -- fewer than the usual "

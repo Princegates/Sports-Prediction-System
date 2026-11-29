@@ -45,7 +45,6 @@ from app.api.schemas import (
 from app.betcode import sites as betting_sites
 from app.betcode.selection import (
     AI_PICKS_LEAGUES,
-    DEFAULT_MARKETS,
     ConfidencePick,
     Leg,
     resolve_legs_unpriced,
@@ -89,28 +88,12 @@ def _combined_probability(legs: list[Leg]) -> float:
 def _ai_picks_leagues(requested: tuple[str, ...]) -> tuple[str, ...]:
     """An explicit request is honored as given -- the frontend's league
     picker (components/LeaguePicker.tsx) now offers every league this
-    deployment tracks, not just the 8-league AI_PICKS_LEAGUES default, same
-    reasoning as _ai_picks_markets below. Nothing requested still falls
-    back to that curated 8 rather than an accidental all-leagues search no
-    one asked for."""
+    deployment tracks, not just the 8-league AI_PICKS_LEAGUES default.
+    Nothing requested still falls back to that curated 8 rather than an
+    accidental all-leagues search no one asked for. (Markets differ: nothing
+    requested means the whole catalog, one leg per market -- see /suggest.)"""
 
     return requested or AI_PICKS_LEAGUES
-
-
-def _ai_picks_markets(requested: tuple[str, ...]) -> tuple[str, ...]:
-    """An explicit request is honored as given -- the frontend's market
-    picker (components/MarketPicker.tsx) now offers the full catalog the
-    outcome registry prices, grouped and searchable, not the old fixed
-    six-market chip row, and a member choosing a market deliberately from
-    that list is a different thing from an unfiltered, un-chosen search
-    silently grabbing every market (the actual problem a now-removed
-    allowlist here used to guard against: an empty request landing on
-    barely-above-stake extremes). That case is still covered -- nothing
-    requested still falls back to DEFAULT_MARKETS, same as
-    build_confidence_candidates/build_candidate_legs already do for any
-    other empty-markets caller."""
-
-    return requested or DEFAULT_MARKETS
 
 
 def _reserve_ai_generation_run(db: Session, user: User) -> str | int:
@@ -155,12 +138,9 @@ def suggest(
 ) -> SuggestedPicksOut:
     taken = _reserve_ai_generation_run(db, user)
     try:
-        engine = select_legs_featuring_every_market if payload.feature_all_markets else select_legs_by_confidence
-        pick: ConfidencePick = engine(
-            db,
+        common = dict(
             min_probability=payload.min_probability if payload.min_probability is not None else 0.65,
             max_legs=payload.max_legs if payload.max_legs is not None else 8,
-            markets=_ai_picks_markets(tuple(payload.markets)),
             leagues=_ai_picks_leagues(tuple(payload.leagues)),
             days_ahead=payload.days_ahead,
             date_from=payload.date_from,
@@ -169,6 +149,13 @@ def suggest(
             exclude_legs=frozenset((leg.match_id, leg.market) for leg in payload.exclude_legs),
             user_salt=user.id,
         )
+        if payload.markets:
+            engine = select_legs_featuring_every_market if payload.feature_all_markets else select_legs_by_confidence
+            pick: ConfidencePick = engine(db, markets=tuple(payload.markets), **common)
+        else:
+            # No market chosen: the whole catalog, every leg a different
+            # market, sure bets left out (see selection.SURE_BET_CEILING).
+            pick = select_legs_by_confidence(db, markets=(), whole_catalog=True, **common)
     except Exception:
         ai_generation_quota.release(db, user, taken)
         raise
@@ -201,7 +188,8 @@ def suggest_random(
             min_probability=payload.min_probability if payload.min_probability is not None else 0.60,
             min_legs=min_legs,
             max_legs=max_legs,
-            markets=_ai_picks_markets(tuple(payload.markets)),
+            markets=tuple(payload.markets),
+            whole_catalog=not payload.markets,
             leagues=_ai_picks_leagues(tuple(payload.leagues)),
             days_ahead=payload.days_ahead,
             date_from=payload.date_from,

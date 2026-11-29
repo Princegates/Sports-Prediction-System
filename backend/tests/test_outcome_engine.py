@@ -892,3 +892,43 @@ def test_without_match_result_probabilities_nothing_is_dropped():
 
     only = [o for o in matrix_derived_outcomes(1.5, 1.0, matches_available=20) if "Handicap" in o.market]
     assert handicaps_the_right_way_round(only) == only
+
+
+# --- Generated slips: weaker team with an advantage, stronger team riskier ----
+
+def _generation_picks(lambda_home, lambda_away):
+    from app.outcomes.engine import generation_outcomes
+
+    _, outcomes = _picked_handicaps(lambda_home, lambda_away)
+    return {(o.market, o.selection) for o in generation_outcomes(outcomes)}
+
+
+def test_generated_picks_back_a_home_favourite_riskier_and_the_away_underdog_with_cover():
+    kept = _generation_picks(2.2, 0.8)
+    # Stronger (home): to win, or win by a margin -- not its safe cover.
+    assert ("Match Result", "Home Win") in kept and ("Handicap -1", "Home") in kept
+    assert ("Double Chance", "Home/Draw") not in kept and ("Draw No Bet", "Home") not in kept
+    # Weaker (away): only with cover -- not to win outright.
+    assert ("Double Chance", "Draw/Away") in kept and ("Draw No Bet", "Away") in kept
+    assert ("Handicap -2", "Away") in kept                       # away +2
+    assert ("Match Result", "Away Win") not in kept
+    # Untouched: the draw, totals, and team-neutral markets.
+    assert ("Match Result", "Draw") in kept and ("Double Chance", "Home/Away") in kept
+    assert ("Total Goals 2.5", "Over 2.5") in kept
+
+
+def test_generated_picks_mirror_for_an_away_favourite():
+    kept = _generation_picks(0.8, 2.2)
+    assert ("Match Result", "Away Win") in kept and ("Double Chance", "Draw/Away") not in kept
+    assert ("Double Chance", "Home/Draw") in kept and ("Match Result", "Home Win") not in kept
+
+
+def test_match_pages_and_the_headline_keep_the_double_chance_choice():
+    """The new rule is for generated slips only; the headline still follows
+    just the handicap rule."""
+
+    from app.outcomes.engine import handicaps_the_right_way_round
+
+    _, outcomes = _picked_handicaps(2.2, 0.8)
+    kept = {(o.market, o.selection) for o in handicaps_the_right_way_round(outcomes)}
+    assert ("Double Chance", "Home/Draw") in kept

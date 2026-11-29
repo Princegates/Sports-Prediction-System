@@ -51,6 +51,47 @@ def handicaps_the_right_way_round(outcomes: list[Outcome]) -> list[Outcome]:
     return kept
 
 
+# Result-type selections that back one team: (team, how). "win" backs it to
+# win outright; "advantage" backs it with cover (the draw too, or a refund).
+_BACKS_A_TEAM = {
+    ("Match Result", "Home Win"): ("Home", "win"),
+    ("Match Result", "Away Win"): ("Away", "win"),
+    ("Double Chance", "Home/Draw"): ("Home", "advantage"),
+    ("Double Chance", "Draw/Away"): ("Away", "advantage"),
+    ("Draw No Bet", "Home"): ("Home", "advantage"),
+    ("Draw No Bet", "Away"): ("Away", "advantage"),
+}
+
+
+def generation_outcomes(outcomes: list[Outcome]) -> list[Outcome]:
+    """What a generated slip may pick from: the weaker team only ever with an
+    advantage, the stronger team only with its slightly riskier outcome.
+
+    On top of the handicap rule (handicaps_the_right_way_round): the weaker
+    team is backed only with cover -- Double Chance with the draw, Draw No
+    Bet, or +goals -- never to win outright; the stronger team only to win or
+    to win by a margin (-goals), never with cover (its "1X" or Draw No Bet,
+    the safest and lowest-paying way to back it). Draws, totals and every
+    other market are untouched. Strength comes from the match's own Match
+    Result probabilities; without them only the handicap rule applies.
+    """
+
+    outcomes = handicaps_the_right_way_round(outcomes)
+    result = {o.selection: o.probability for o in outcomes if o.market == "Match Result"}
+    if "Home Win" not in result or "Away Win" not in result:
+        return outcomes
+    stronger = "Home" if result["Home Win"] >= result["Away Win"] else "Away"
+    kept = []
+    for o in outcomes:
+        backing = _BACKS_A_TEAM.get((o.market, o.selection))
+        if backing:
+            team, how = backing
+            if (team == stronger) == (how == "advantage"):
+                continue
+        kept.append(o)
+    return kept
+
+
 def select_global_most_likely(outcomes: list[Outcome]) -> Outcome | None:
     outcomes = handicaps_the_right_way_round(outcomes)
     if not outcomes:

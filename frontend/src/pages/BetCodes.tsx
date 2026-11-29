@@ -148,11 +148,9 @@ type RiskLevel = "low" | "medium" | "high";
  * legs isn't a separate lever the way it was when a leg count doubled as
  * "keep searching until the price target is hit" -- here it's just how
  * many of the safest qualifying matches to show). Markets aren't a risk
- * lever either: the presets leave `markets` empty, which the engine takes
- * as its own curated default (DEFAULT_MARKET_PRESET above), except High
- * risk -- every leg uses a different market, and eight legs need more than
- * the default's five. The full catalog is there to explore by hand in the
- * Markets step, not folded into a one-click preset.
+ * lever either: Low and Medium leave `markets` empty, which the engine takes
+ * as the whole catalog with every leg a different market and near-certain
+ * bets left out (selection.SURE_BET_CEILING); High risk names its own list.
  */
 const RISK_PRESETS: Record<
   RiskLevel,
@@ -916,7 +914,7 @@ export function BetCodes() {
             <div className="meta" style={{ marginBottom: 6 }}>
               Types of bet{" "}
               <span style={{ fontWeight: 400 }}>
-                (like who wins, or how many goals -- search or browse by group; leave empty and we'll use the usual ones)
+                (like who wins, or how many goals -- search or browse by group; leave empty and every game gets a different market, with near-certain bets left out)
               </span>
             </div>
             <MarketPicker
@@ -927,7 +925,7 @@ export function BetCodes() {
                 setMarkets(next);
               }}
               presets={AI_MARKET_PRESETS}
-              emptyLabel="Default markets"
+              emptyLabel="Any market, one per game"
               loading={marketCatalogLoading || marketCatalogError}
             />
             {marketCatalogError && !marketCatalogLoading && (

@@ -530,7 +530,9 @@ def test_suggest_random_requires_active_access(headers_no_access):
 
 
 def test_suggest_random_lands_between_ten_and_twenty_legs(auth_headers, many_matches):
-    response = client.post("/api/betcodes/suggest-random", json={}, headers=auth_headers)
+    # Markets named: these 25 matches share one prediction, and with no market
+    # chosen every leg must be a different market (tested separately below).
+    response = client.post("/api/betcodes/suggest-random", json={"markets": ["Match Result"]}, headers=auth_headers)
     assert response.status_code == 200, response.text
     body = response.json()
     assert 10 <= len(body["legs"]) <= 20
@@ -547,7 +549,8 @@ def test_suggest_random_returns_no_priced_fields(auth_headers, many_matches):
 
 def test_suggest_random_clamps_an_out_of_range_leg_count(auth_headers, many_matches):
     response = client.post(
-        "/api/betcodes/suggest-random", json={"min_legs": 1, "max_legs": 1000}, headers=auth_headers
+        "/api/betcodes/suggest-random", json={"min_legs": 1, "max_legs": 1000, "markets": ["Match Result"]},
+        headers=auth_headers
     )
     assert response.status_code == 200, response.text
     assert 10 <= len(response.json()["legs"]) <= 20
@@ -1008,3 +1011,58 @@ def test_clearing_history_never_touches_another_members_codes(db_session, auth_h
     client.delete("/api/betcodes/mine", headers=auth_headers)
 
     assert db_session.query(BookingSlip).count() == 1
+
+
+
+def _rich_prediction(match_id: int, lam_home: float, lam_away: float) -> Prediction:
+    """A prediction carrying goal rates, so the whole market catalog is priced."""
+
+    from app.prediction_models.poisson_model import build_score_matrix, markets_from_matrix
+
+    g = markets_from_matrix(build_score_matrix(lam_home, lam_away), lam_home, lam_away)
+    return Prediction(
+        match_id=match_id, model_version="test", home_win=g.home_win, draw=g.draw, away_win=g.away_win,
+        over_probabilities=g.over_probabilities, btts_yes=g.btts_yes, btts_no=g.btts_no,
+        correct_score_probabilities=g.correct_score_probabilities, most_likely_score="1-0",
+        most_likely_score_probability=0.1, global_outcome_market="Match Result", global_outcome_selection="Home Win",
+        global_outcome_probability=g.home_win, confidence="HIGH", data_quality_score=1.0, model_agreement_score=0.9,
+        explanation={"positive": [], "negative": []},
+        model_breakdown={"poisson": {"lambda_home": lam_home, "lambda_away": lam_away,
+                                     "lambda_home_ht": lam_home * 0.45, "lambda_away_ht": lam_away * 0.45}},
+    )
+
+
+@pytest.fixture()
+def varied_matches(db_session):
+    made = []
+    for i in range(40):
+        home = Team(name=f"VH{i}", league="English Premier League", aliases=[])
+        away = Team(name=f"VA{i}", league="English Premier League", aliases=[])
+        db_session.add_all([home, away])
+        db_session.commit()
+        m = Match(league="English Premier League", season="2025-26", date=BASE + dt.timedelta(days=1, hours=i),
+                  home_team_id=home.id, away_team_id=away.id, status="SCHEDULED")
+        db_session.add(m)
+        db_session.commit()
+        # A spread of matches: home favourites, away favourites, even games.
+        db_session.add(_rich_prediction(m.id, 0.8 + (i % 8) * 0.25, 0.7 + ((i * 3) % 7) * 0.25))
+        db_session.commit()
+        made.append(m)
+    return made
+
+
+@pytest.mark.parametrize("route, body", [
+    ("/api/betcodes/suggest", {"max_legs": 30, "min_probability": 0.6}),
+    ("/api/betcodes/suggest-random", {"min_legs": 20, "max_legs": 30, "min_probability": 0.6}),
+])
+def test_with_no_market_chosen_every_leg_is_a_different_market(auth_headers, varied_matches, route, body):
+    from app.betcode.selection import SURE_BET_CEILING, SURE_BET_MARKETS
+
+    response = client.post(route, json=body, headers=auth_headers)
+    assert response.status_code == 200, response.text
+    legs = response.json()["legs"]
+    markets = [leg["market"] for leg in legs]
+    assert len(legs) >= 10
+    assert len(markets) == len(set(markets)), markets          # no market repeated
+    assert not set(markets) & SURE_BET_MARKETS                 # no sure-bet lines
+    assert all(leg["model_probability"] <= SURE_BET_CEILING for leg in legs)
