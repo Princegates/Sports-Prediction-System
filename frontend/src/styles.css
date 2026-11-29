@@ -7160,24 +7160,86 @@ table.admin-table {
   }
 }
 
-/* ---- Heads-up for risky slips (components/RiskNotice.tsx). Informs only. ---- */
+/* ---- Heads-up for risky slips (components/RiskNotice.tsx). Informs only. ----
+   Guda pops up with the warning: the mascot springs in with an "!" badge, gives
+   a quick "uh-oh" wobble, and a speech bubble opens beside it. */
 .risk-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
   margin: 0 0 14px;
-  padding: 11px 14px;
-  border-radius: var(--radius-sm);
-  border-left: 3px solid var(--warning);
-  background: var(--warning-soft);
   font-size: 13.5px;
   line-height: 1.55;
   color: var(--text-primary);
 }
 
-.risk-notice.high {
-  border-left-color: var(--critical);
+.risk-notice-guda {
+  position: relative;
+  flex: none;
+  width: 56px;
+  transform-origin: 50% 100%;
+  animation: guda-pop 520ms cubic-bezier(0.34, 1.56, 0.64, 1) both,
+    guda-uh-oh 620ms ease-in-out 560ms 1;
+}
+
+.risk-notice-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  color: #fff;
+  background: var(--warning);
+  box-shadow: 0 0 0 2px var(--bg-surface, #fff);
+  animation: guda-badge-pulse 1.6s ease-in-out 700ms 3;
+}
+
+.risk-notice.high .risk-notice-badge {
+  background: var(--critical);
+}
+
+.risk-notice-bubble {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warning);
+  background: var(--warning-soft);
+  transform-origin: 0 24px;
+  animation: guda-bubble-in 300ms ease-out 180ms both;
+}
+
+/* The speech-bubble tail, pointing back at Guda. */
+.risk-notice-bubble::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 18px;
+  width: 12px;
+  height: 12px;
+  background: inherit;
+  border-left: 1px solid var(--warning);
+  border-bottom: 1px solid var(--warning);
+  transform: rotate(45deg);
+}
+
+.risk-notice.high .risk-notice-bubble {
+  border-color: var(--critical);
   background: var(--critical-soft);
 }
 
-.risk-notice > strong {
+.risk-notice.high .risk-notice-bubble::before {
+  border-color: var(--critical);
+}
+
+.risk-notice-bubble > strong {
   display: block;
   margin-bottom: 2px;
   font-size: 13.5px;
@@ -7188,14 +7250,56 @@ table.admin-table {
   color: var(--text-secondary);
 }
 
-.risk-notice p strong {
+.risk-notice p strong,
+.risk-notice li strong {
   color: var(--text-primary);
+}
+
+.risk-notice ul {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+  color: var(--text-secondary);
+}
+
+.risk-notice li + li {
+  margin-top: 2px;
 }
 
 .risk-notice a {
   color: var(--accent-strong);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+@keyframes guda-pop {
+  0% { opacity: 0; transform: translateY(18px) scale(0.6); }
+  70% { opacity: 1; transform: translateY(-4px) scale(1.06); }
+  100% { opacity: 1; transform: none; }
+}
+
+@keyframes guda-uh-oh {
+  0%, 100% { transform: rotate(0); }
+  25% { transform: rotate(-9deg); }
+  50% { transform: rotate(7deg); }
+  75% { transform: rotate(-4deg); }
+}
+
+@keyframes guda-bubble-in {
+  from { opacity: 0; transform: translateX(-8px) scale(0.92); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes guda-badge-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.25); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .risk-notice-guda,
+  .risk-notice-badge,
+  .risk-notice-bubble {
+    animation: none;
+  }
 }
 
 /* Admin Payments: the details row under a payment. */

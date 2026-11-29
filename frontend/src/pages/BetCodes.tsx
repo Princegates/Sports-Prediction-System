@@ -906,6 +906,11 @@ export function BetCodes() {
                 ))}
               </div>
             </div>
+
+            {/* Pops up as soon as these two choices make a long shot likely. */}
+            <div style={{ marginTop: 12 }}>
+              <SettingsRiskNotice maxLegs={maxLegs} minProbability={minProbability} />
+            </div>
           </>
         )}
 
