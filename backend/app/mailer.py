@@ -201,6 +201,32 @@ def access_code_message(code: str, duration_days: int, site_url: str | None = No
     return "Your access code", body
 
 
+def slip_posted_message(slips: list[tuple[str, int]], site_url: str | None = None) -> tuple[str, str]:
+    """Subject and body for "a new slip was posted". ``slips`` is (label,
+    number of games) for each one waiting for this member -- usually one, a
+    few when the daily limit held some back. Like the weekly email it names
+    the slip and its size only, never the legs or the booking code: those
+    are behind the login."""
+
+    where = site_url or "the site"
+    if len(slips) == 1:
+        label, games = slips[0]
+        subject = f"New slip posted: {label}"
+        lines = f"  - {label} ({games} game{'s' if games != 1 else ''})"
+        intro = "A new slip has just been posted."
+    else:
+        subject = f"{len(slips)} new slips posted"
+        lines = "\n".join(f"  - {label} ({games} game{'s' if games != 1 else ''})" for label, games in slips)
+        intro = f"{len(slips)} new slips have been posted."
+    body = (
+        f"{intro}\n\n{lines}\n\n"
+        f"Sign in at {where} and open the Dashboard to see the games and book it before kickoff.\n\n"
+        "Model probabilities, never guarantees. Only stake what you can afford to lose.\n\n"
+        "Don't want these emails? Turn them off any time from Profile -> Email preferences.\n"
+    )
+    return subject, body
+
+
 def weekly_picks_message(labels: list[str], site_url: str | None = None) -> tuple[str, str]:
     """Subject and body for the weekly "this week's picks are up" nudge.
 

@@ -4,7 +4,7 @@ import logging
 
 import datetime as dt
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
@@ -60,8 +60,8 @@ from app.api.routes_public import resolve_public_teaser_pick
 from app.api.serializers import access_code_to_schema, admin_pick_to_schema, admin_user_to_schema, featured_pick_to_schema, match_to_schema
 from app.betcode.selection import price_legs, resolve_legs_unpriced
 from app.config import get_settings
-from app import app_settings, mailer, track_record
-from app.db.models import AccessCode, AccessGrant, AdminPick, AuditLog, BookingSlip, ChatMessage, FeaturedPick, LivePrediction, Match, Prediction, User, WinningSlip
+from app import app_settings, mailer, slip_announcements, track_record
+from app.db.models import AccessCode, AccessGrant, AdminPick, AuditLog, BookingSlip, ChatMessage, FeaturedPick, LivePrediction, Match, Prediction, SlipAnnouncement, User, WinningSlip
 from app.winning_slips import WinningSlipImageError, admin_winning_slip_to_schema, decode_image, image_data_url, winning_slip_to_schema
 from app.outcomes.registry import find_outcome
 from app.pick_settlement import frozen_admin_pick_legs, settle_admin_pick, settle_booking_slip, settle_featured_pick
@@ -1004,6 +1004,7 @@ def _validate_admin_pick_payload(
 @router.post("/admin-picks", response_model=AdminPickOut)
 def create_admin_pick(
     payload: AdminPickIn,
+    background: BackgroundTasks,
     admin: User = Depends(require_superadmin),
     db: Session = Depends(get_db),
 ) -> AdminPickOut:
@@ -1038,6 +1039,8 @@ def create_admin_pick(
     _record(db, admin, "admin_pick.created", detail={"legs": len(legs)})
     db.commit()
     db.refresh(pick)
+    # Members hear about it by email, in daily batches (app.slip_announcements).
+    background.add_task(slip_announcements.queue_and_send, pick.id, admin.id)
     return admin_pick_to_schema(pick, legs)
 
 
@@ -1202,6 +1205,7 @@ def delete_admin_pick(
     if pick is None:
         raise HTTPException(status_code=404, detail=f"Admin pick {pick_id} not found")
     _record(db, admin, "admin_pick.removed", detail={"admin_pick_id": pick_id, "legs": len(pick.legs)})
+    db.execute(delete(SlipAnnouncement).where(SlipAnnouncement.admin_pick_id == pick.id))
     db.delete(pick)
     db.commit()
 
@@ -1302,6 +1306,7 @@ def promote_pick_to_public_teaser(
 @router.post("/my-booking-slips/{slip_id}/promote-to-track-record", response_model=AdminPickOut)
 def promote_booking_slip_to_track_record(
     slip_id: int,
+    background: BackgroundTasks,
     admin: User = Depends(require_superadmin),
     db: Session = Depends(get_db),
 ) -> AdminPickOut:
@@ -1366,6 +1371,7 @@ def promote_booking_slip_to_track_record(
     )
     db.commit()
     db.refresh(pick)
+    background.add_task(slip_announcements.queue_and_send, pick.id, admin.id)
 
     resolved = _resolve_admin_pick(db, pick)
     if resolved is None:

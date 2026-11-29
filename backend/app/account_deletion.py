@@ -40,6 +40,7 @@ from app.db.models import (
     MatchView,
     Payment,
     SavedSelection,
+    SlipAnnouncement,
     User,
     WinningSlip,
 )
@@ -59,7 +60,7 @@ def delete_user_account(db: Session, admin: User, target: User) -> None:
     user_id, role = target.id, target.role
     now = utcnow()
 
-    for model in (AccessRedemption, AccessGrant, ChatMessage, MatchView, BookingSlip, SavedSelection):
+    for model in (AccessRedemption, AccessGrant, ChatMessage, MatchView, BookingSlip, SavedSelection, SlipAnnouncement):
         db.execute(delete(model).where(model.user_id == user_id))
 
     db.execute(

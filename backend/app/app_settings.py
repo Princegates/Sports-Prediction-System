@@ -92,6 +92,16 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("public_site_url", "str", "email", "Public site URL",
                 "Included in the email so the recipient knows where to redeem.",
                 env_attr="public_site_url"),
+    SettingSpec("slip_posted_email_enabled", "bool", "email", "Email members when a slip is posted",
+                "Each time an admin posts a slip, every active member who hasn't opted out (Profile -> "
+                "Email preferences) gets an email pointing to it -- never the games or the code itself. "
+                "Sent in daily batches; see the daily limit below.",
+                default=True),
+    SettingSpec("slip_email_daily_limit", "int", "email", "Slip emails per day",
+                "The most slip-posted emails sent in one day (midnight to midnight, Ghana time). The rest wait "
+                "for the next day; a member with several slips waiting gets one email naming them all. Keep "
+                "it within your email plan's daily limit.",
+                minimum=1, maximum=10000, default=50),
     SettingSpec("weekly_picks_email_enabled", "bool", "email", "Email members about new weekly picks",
                 "Sent once a week, right after the weekly accumulators are generated, to every "
                 "active account that hasn't opted out (Profile -> Email preferences). Off by "

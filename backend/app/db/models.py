@@ -979,6 +979,29 @@ class MatchOdds(Base):
 
 
 
+class SlipAnnouncement(Base):
+    """One member's queued "a new slip was posted" email (app.slip_announcements).
+
+    Queued when an admin posts a slip and sent by a background loop at most
+    ``slip_email_daily_limit`` a day, so a big member list goes out in daily
+    batches rather than all at once. ``status``: queued | sent | failed |
+    skipped (the slip kicked off or settled before its turn came).
+    ``position`` is a random draw at queue time, so the same members aren't
+    always first in line.
+    """
+
+    __tablename__ = "slip_announcements"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    admin_pick_id: Mapped[int] = mapped_column(ForeignKey("admin_picks.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    queued_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    attempted_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+
+    __table_args__ = (UniqueConstraint("admin_pick_id", "user_id", name="uq_slip_announcement_pick_user"),)
+
 class SavedSelection(Base):
     """A set of picks a member keeps to turn into a booking code later.
 

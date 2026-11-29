@@ -204,10 +204,11 @@ function EmailPreferences() {
     <div>
       <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: busy ? "default" : "pointer" }}>
         <input type="checkbox" checked={user.notify_weekly_picks} disabled={busy} onChange={toggle} />
-        <span style={{ fontSize: 13.5 }}>Email me when this week's picks are up</span>
+        <span style={{ fontSize: 13.5 }}>Email me when new picks or slips are posted</span>
       </label>
       <p style={{ fontSize: 12, color: "var(--text-secondary)", margin: "6px 0 0" }}>
-        One email a week at most, pointing back here -- never the picks themselves, never anything else.
+        When this week's picks are up or an admin posts a new slip. Each email points back here -- never the games or
+        codes themselves, never anything else.
       </p>
       {error && <p className="auth-error">{error}</p>}
     </div>

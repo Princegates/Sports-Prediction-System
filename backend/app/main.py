@@ -29,7 +29,7 @@ from app.api.routes_public import router as public_router
 from app.api.routes_settings import router as settings_router
 from app.api.routes_teams import router as teams_router
 from app.config import get_settings
-from app import admin_alerts, github_dispatch, scheduler_lease
+from app import admin_alerts, github_dispatch, scheduler_lease, slip_announcements
 from app.payments import service as payment_service
 from app.access_reminders import send_expiry_reminders
 from app.data.api_football_ingest import LIVE_WINDOW_BEFORE_KICKOFF, run_live_sync_from_settings
@@ -276,6 +276,15 @@ def _run_access_reminders_once() -> float:
     return ACCESS_REMINDER_INTERVAL_SECONDS
 
 
+def _run_slip_announcements_once() -> float:
+    db = SessionLocal()
+    try:
+        slip_announcements.send_due(db)
+    finally:
+        db.close()
+    return slip_announcements.SEND_INTERVAL_SECONDS
+
+
 def _run_if_lease_held(name: str, run_once, ttl: dt.timedelta) -> float:
     db = SessionLocal()
     try:
@@ -326,6 +335,7 @@ _LOOPS = (
         RISK_PICKS_INTERVAL_SECONDS,
     ),
     ("access_reminders", _run_access_reminders_once, LEASE_TTL, ACCESS_REMINDER_INTERVAL_SECONDS),
+    ("slip_announcements", _run_slip_announcements_once, LEASE_TTL, slip_announcements.SEND_INTERVAL_SECONDS),
     ("github_dispatch", _run_github_dispatch_once, LEASE_TTL, GITHUB_DISPATCH_INTERVAL_SECONDS),
     ("payment_sweep", _run_payment_sweep_once, LEASE_TTL, PAYMENT_SWEEP_INTERVAL_SECONDS),
 )
