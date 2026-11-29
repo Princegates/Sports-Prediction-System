@@ -9,10 +9,50 @@ wrong.
 
 from __future__ import annotations
 
+import re
+
 from app.outcomes.registry import DOMINANT_UNION_GROUPS, Outcome
+
+# "Handicap -2" / "Asian Handicap +1.5": the line is stated on the home side.
+_HANDICAP_RE = re.compile(r"^(Asian )?Handicap ([+-]\d+(?:\.5)?)$")
+
+
+def handicaps_the_right_way_round(outcomes: list[Outcome]) -> list[Outcome]:
+    """Drop handicap selections that give goals the wrong way round.
+
+    Picks only ever give the weaker team a head start (+goals) or ask the
+    stronger team to win by a margin (-goals). The other two shapes are
+    dropped: the stronger team *with* a head start is a near-certainty that
+    pays next to nothing ("favourite +4" at 99%), and the weaker team giving
+    goals away is a long shot nobody means as a pick.
+
+    The line is stated on the home side, so a team's own line is the line for
+    Home and its negation for Away ("Handicap -2", Away = away team +2). Which
+    team is stronger comes from the match's own Match Result probabilities in
+    the same list; without them nothing is dropped. The exact-margin Draw
+    selection gives no team goals and is kept. This filters what is
+    *picked*; a match page still lists every selection.
+    """
+
+    result = {o.selection: o.probability for o in outcomes if o.market == "Match Result"}
+    if "Home Win" not in result or "Away Win" not in result:
+        return list(outcomes)
+    stronger = "Home" if result["Home Win"] >= result["Away Win"] else "Away"
+
+    kept = []
+    for o in outcomes:
+        handicap = _HANDICAP_RE.match(o.market)
+        if handicap and o.selection in ("Home", "Away"):
+            line = float(handicap.group(2))
+            teams_line = line if o.selection == "Home" else -line
+            if (o.selection == stronger) != (teams_line < 0):
+                continue
+        kept.append(o)
+    return kept
 
 
 def select_global_most_likely(outcomes: list[Outcome]) -> Outcome | None:
+    outcomes = handicaps_the_right_way_round(outcomes)
     if not outcomes:
         return None
     return max(outcomes, key=lambda o: o.probability)
@@ -38,7 +78,7 @@ def secondary_outcomes(outcomes: list[Outcome], *, exclude: tuple[str, str], n: 
     """
 
     candidates = [
-        o for o in outcomes
+        o for o in handicaps_the_right_way_round(outcomes)
         if o.mutually_exclusive_group not in DOMINANT_UNION_GROUPS and (o.market, o.selection) != exclude
     ]
     return top_n(candidates, n)

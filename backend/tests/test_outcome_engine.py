@@ -841,3 +841,54 @@ def test_win_to_nil_matches_the_result_and_clean_sheet_bucket():
     assert abs(by[("Home Win To Nil", "Yes")] - by[("Result & Clean Sheet", "Home & Clean Sheet Yes")]) < 1e-9
     assert abs(by[("Away Win To Nil", "Yes")] - by[("Result & Clean Sheet", "Away & Clean Sheet Yes")]) < 1e-9
     assert abs(by[("Home Win To Nil", "Yes")] + by[("Home Win To Nil", "No")] - 1) < 1e-9
+
+
+# --- Handicaps: weaker team +goals, stronger team -goals ----------------------
+
+def _picked_handicaps(lambda_home, lambda_away):
+    from app.outcomes.engine import handicaps_the_right_way_round
+    from app.outcomes.registry import build_outcome_registry
+    from app.prediction_models.poisson_model import build_score_matrix, markets_from_matrix
+
+    g = markets_from_matrix(build_score_matrix(lambda_home, lambda_away), lambda_home, lambda_away)
+    outcomes = build_outcome_registry(
+        g.home_win, g.draw, g.away_win, g.over_probabilities, g.btts_yes, g.btts_no,
+        g.correct_score_probabilities, matches_available=20,
+    ) + matrix_derived_outcomes(lambda_home, lambda_away, matches_available=20)
+    kept = handicaps_the_right_way_round(outcomes)
+    return {(o.market, o.selection) for o in kept if "Handicap" in o.market}, outcomes
+
+
+def test_a_home_favourite_gives_goals_and_the_away_side_gets_them():
+    kept, _ = _picked_handicaps(2.2, 0.8)
+    assert ("Handicap -1", "Home") in kept        # favourite -1
+    assert ("Handicap -2", "Away") in kept        # underdog +2 (stated on the home side)
+    assert ("Handicap +2", "Home") not in kept    # favourite +2: near-certain, pays nothing
+    assert ("Handicap +4", "Home") not in kept
+    assert ("Handicap +1", "Away") not in kept    # underdog -1: a long shot
+    assert ("Asian Handicap -1.5", "Home") in kept and ("Asian Handicap +0.5", "Home") not in kept
+
+
+def test_an_away_favourite_is_handled_the_same_way():
+    kept, _ = _picked_handicaps(0.8, 2.2)
+    assert ("Handicap +2", "Home") in kept        # home underdog +2
+    assert ("Handicap +1", "Away") in kept        # away favourite -1
+    assert ("Handicap -2", "Away") not in kept    # away favourite +2
+    assert ("Handicap -1", "Home") not in kept    # home underdog -1
+
+
+def test_the_headline_pick_is_never_a_favourite_with_a_head_start():
+    from app.outcomes.engine import select_global_most_likely, secondary_outcomes
+
+    _, outcomes = _picked_handicaps(2.4, 0.6)
+    headline = select_global_most_likely(outcomes)
+    assert not (headline.market.startswith("Handicap +") and headline.selection == "Home")
+    for o in secondary_outcomes(outcomes, exclude=(headline.market, headline.selection), n=10):
+        assert not (o.market.startswith("Handicap +") and o.selection == "Home")
+
+
+def test_without_match_result_probabilities_nothing_is_dropped():
+    from app.outcomes.engine import handicaps_the_right_way_round
+
+    only = [o for o in matrix_derived_outcomes(1.5, 1.0, matches_available=20) if "Handicap" in o.market]
+    assert handicaps_the_right_way_round(only) == only

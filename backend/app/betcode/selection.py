@@ -64,6 +64,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.timeutil import utcnow
 from app.db.models import Match, MatchOdds, Prediction
 from app.leg_calibration import LegCalibration
+from app.outcomes.engine import handicaps_the_right_way_round
 from app.outcomes.registry import Outcome, find_outcome, outcomes_from_prediction
 
 DEFAULT_MIN_PROBABILITY = 0.65
@@ -161,9 +162,10 @@ def _honest_outcomes(prediction: Prediction, calibration: LegCalibration) -> lis
     that market's legs have really landed at that claim (app.leg_calibration).
     Filtering, ranking and the number shown all use the corrected value, so a
     market the model has been overconfident in stops crowding out ones it
-    hasn't. With no stored calibration this is the plain outcome list."""
+    hasn't. Handicaps only give the weaker team +goals or the stronger team
+    -goals (see handicaps_the_right_way_round)."""
 
-    outcomes = outcomes_from_prediction(prediction)
+    outcomes = handicaps_the_right_way_round(outcomes_from_prediction(prediction))
     if not calibration.curves:
         return outcomes
     return [dataclasses.replace(o, probability=calibration.apply(o.market, o.probability)) for o in outcomes]

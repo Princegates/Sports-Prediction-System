@@ -474,7 +474,9 @@ def test_generate_selections_a_named_market_overrides_the_higher_probability_def
     Result leg, proving the request actually reaches the engine."""
 
     unfiltered = _ask("build me an accumulator with at least 50% chance", auth_headers)
-    assert "Handicap +" in unfiltered["text"]
+    # A handicap wins on probability -- the underdog with a head start (the
+    # favourite with one is never picked; see handicaps_the_right_way_round).
+    assert "Handicap" in unfiltered["text"] and "Home Win" not in unfiltered["text"]
 
     filtered = _ask("build me a match result accumulator with at least 50% chance", auth_headers)
     assert filtered["intent"] == "generate_selections"
