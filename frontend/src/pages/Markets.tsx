@@ -11,7 +11,8 @@ import { MarketPicker, type MarketPreset } from "../components/MarketPicker";
 import { SiteCodes } from "../components/SiteCodes";
 import { StickySlipBar } from "../components/StickySlipBar";
 import { chanceLabel } from "../lib/odds";
-import { randomSelect } from "../lib/randomSelect";
+import { RANDOM_SELECT_FLOOR, randomSelect } from "../lib/randomSelect";
+import { RISKY_BELOW, ResultRiskNotice, SettingsRiskNotice } from "../components/RiskNotice";
 import { dateKeyFromIso, FixtureCalendar } from "../components/FixtureCalendar";
 import { LEAGUES, TOP_LEAGUES } from "../components/AppShell";
 import { formatPicksForCopy, readStoredPicks, storePicks } from "../lib/myPicks";
@@ -647,6 +648,14 @@ export function Markets() {
         <p className="setting-note random-select-note" role="status">
           {randomNote}
         </p>
+      )}
+      {/* Guda warns about a long shot: after the picks are made, by the real
+          combined chance; before, by how many games are being asked for. Only
+          one of the two shows at a time. */}
+      {picks.length > 0 && picks.reduce((p, o) => p * o.probability, 1) < RISKY_BELOW ? (
+        <ResultRiskNotice legCount={picks.length} probability={picks.reduce((p, o) => p * o.probability, 1)} />
+      ) : (
+        randomCount >= 10 && <SettingsRiskNotice maxLegs={randomCount} minProbability={RANDOM_SELECT_FLOOR} canRaiseMinimum={false} />
       )}
 
       {calendarOpen && (

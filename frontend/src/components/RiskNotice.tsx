@@ -65,7 +65,17 @@ export function ResultRiskNotice({ legCount, probability }: { legCount: number; 
 /** Shown before generating, right where the number of games and the minimum
  * chance are picked (and again at Generate), as soon as the settings alone make
  * a long shot likely: many games, a low chance per game, or both together. */
-export function SettingsRiskNotice({ maxLegs, minProbability }: { maxLegs: number; minProbability: number }) {
+export function SettingsRiskNotice({
+  maxLegs,
+  minProbability,
+  canRaiseMinimum = true,
+}: {
+  maxLegs: number;
+  minProbability: number;
+  /** False where the member can't choose a minimum chance (Markets' Random select),
+   * so the tip only suggests fewer games. */
+  canRaiseMinimum?: boolean;
+}) {
   const pct = Math.round(minProbability * 100);
   const worst = Math.pow(minProbability, maxLegs);
   const manyLegs = maxLegs >= MANY_LEGS;
@@ -97,8 +107,10 @@ export function SettingsRiskNotice({ maxLegs, minProbability }: { maxLegs: numbe
         </li>
       </ul>
       <p>
-        You can still generate it. For a safer slip, pick fewer games or a higher minimum chance: for example, 5 games
-        at 75%+ win together at least {chanceLabel(Math.pow(0.75, 5))} of the time.
+        {canRaiseMinimum
+          ? "You can still generate it. For a safer slip, pick fewer games or a higher minimum chance: for example, 5 games at 75%+ win together at least "
+          : "You can still go ahead. For a safer slip, pick fewer games: for example, 5 games at 75% each win together about "}
+        {chanceLabel(Math.pow(0.75, 5))} of the time.
       </p>
     </Notice>
   );
