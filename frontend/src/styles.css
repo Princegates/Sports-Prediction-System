@@ -7440,3 +7440,64 @@ table.admin-table {
   text-transform: none;
   letter-spacing: 0;
 }
+
+
+/* ---- Markets: Random select (pages/Markets.tsx). ---- */
+.random-select-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+}
+
+.random-select-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.random-select-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.random-select-dice {
+  display: inline-block;
+  animation: random-dice-roll 600ms ease-out;
+}
+
+@keyframes random-dice-roll {
+  0% { transform: rotate(0) scale(1); }
+  40% { transform: rotate(200deg) scale(1.3); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+
+.random-select-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.random-select-count select {
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.random-select-hint {
+  font-size: 12.5px;
+}
+
+.random-select-note {
+  margin: 0 0 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .random-select-dice { animation: none; }
+}

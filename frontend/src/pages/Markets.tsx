@@ -10,6 +10,8 @@ import { LeaguePicker } from "../components/LeaguePicker";
 import { MarketPicker, type MarketPreset } from "../components/MarketPicker";
 import { SiteCodes } from "../components/SiteCodes";
 import { StickySlipBar } from "../components/StickySlipBar";
+import { chanceLabel } from "../lib/odds";
+import { randomSelect } from "../lib/randomSelect";
 import { dateKeyFromIso, FixtureCalendar } from "../components/FixtureCalendar";
 import { LEAGUES, TOP_LEAGUES } from "../components/AppShell";
 import { formatPicksForCopy, readStoredPicks, storePicks } from "../lib/myPicks";
@@ -415,6 +417,13 @@ export function Markets() {
     }
   }
 
+  // -- Random select: the best outcome in the chosen markets, for random games --
+
+  const RANDOM_COUNTS = [3, 5, 8, 10];
+  const [randomCount, setRandomCount] = useState(5);
+  const [randomNote, setRandomNote] = useState<string | null>(null);
+  const [randomSpin, setRandomSpin] = useState(0);
+
   // -- Coupon view: every ticked market in one outcomes fetch -------------
 
   const [gridData, setGridData] = useState<OutcomesResponse | null>(null);
@@ -503,6 +512,41 @@ export function Markets() {
       .filter((g) => g.outcomes.length > 0);
   }, [otherData, selectedDate]);
 
+  // What is on screen right now, in either view -- the leagues, markets and
+  // date the member chose. Random select draws from exactly this.
+  const outcomesInView: BettingOutcome[] = useMemo(() => {
+    if (view === "coupon") {
+      return rowsByLeague.flatMap((l) => l.dates.flatMap(([, rows]) => rows.flatMap((r) => Array.from(r.cells.values()))));
+    }
+    return otherLeagues.flatMap((g) => g.outcomes);
+  }, [view, rowsByLeague, otherLeagues]);
+
+  const canRandomSelect = selectedMarkets.length > 0 && outcomesInView.length > 0;
+
+  function handleRandomSelect() {
+    if (!canRandomSelect) return;
+    if (picks.length > 0 && !window.confirm(`Replace your ${picks.length} current pick${picks.length === 1 ? "" : "s"} with a random selection?`)) {
+      return;
+    }
+    const result = randomSelect(outcomesInView, selectedMarkets, randomCount);
+    setPicks(result.picks);
+    setRandomSpin((n) => n + 1);
+    if (result.picks.length === 0) {
+      setRandomNote("No games to pick from with these choices. Try more days, more leagues or other markets.");
+      return;
+    }
+    const combined = result.picks.reduce((p, o) => p * o.probability, 1);
+    setRandomNote(
+      `Picked ${result.picks.length} game${result.picks.length === 1 ? "" : "s"}: the model's best outcome in your markets, ` +
+        `the chance that all win is ${chanceLabel(combined)}.` +
+        (result.picks.length < randomCount
+          ? ` Only ${result.picks.length} game${result.picks.length === 1 ? " is" : "s are"} available.`
+          : "") +
+        (result.relaxed ? " Some are under 55%, because too few games were more likely than that." : "") +
+        " Click again for a different set.",
+    );
+  }
+
   return (
     <div className={picks.length > 0 ? "has-sticky-slip-space" : undefined}>
       <div className="section-header">
@@ -570,6 +614,40 @@ export function Markets() {
           ))}
 
       </div>
+
+      <div className="random-select-bar">
+        <button
+          type="button"
+          className="btn random-select-btn"
+          onClick={handleRandomSelect}
+          disabled={!canRandomSelect}
+          title={
+            selectedMarkets.length === 0
+              ? "Choose at least one market first"
+              : "Pick the best outcome in your markets for random games"
+          }
+        >
+          <span key={randomSpin} className="random-select-dice" aria-hidden="true">🎲</span> Random select
+        </button>
+        <label className="random-select-count">
+          <span>games</span>
+          <select value={randomCount} onChange={(e) => setRandomCount(Number(e.target.value))} aria-label="How many games to pick">
+            {RANDOM_COUNTS.map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+        </label>
+        <span className="meta random-select-hint">
+          {selectedMarkets.length === 0
+            ? "Choose your leagues, markets and date, then let us pick for you."
+            : "Picks the model's best outcome in your chosen markets, for random games."}
+        </span>
+      </div>
+      {randomNote && (
+        <p className="setting-note random-select-note" role="status">
+          {randomNote}
+        </p>
+      )}
 
       {calendarOpen && (
         <div className="card card-pad" style={{ marginBottom: 14, display: "inline-block" }}>
