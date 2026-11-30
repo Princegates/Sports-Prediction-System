@@ -419,7 +419,7 @@ export function Markets() {
 
   // -- Random select: the best outcome in the chosen markets, for random games --
 
-  const RANDOM_COUNTS = [3, 5, 8, 10];
+  const RANDOM_COUNTS = [3, 5, 8, 10, 15, 20, 25, 30];
   const [randomCount, setRandomCount] = useState(5);
   const [randomNote, setRandomNote] = useState<string | null>(null);
   const [randomSpin, setRandomSpin] = useState(0);
