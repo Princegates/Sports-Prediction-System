@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { ActionMenu } from "../components/ActionMenu";
 import {
   activateUser,
   createAccessCode,
@@ -609,6 +610,7 @@ export function AdminUsers() {
             {shownUsers?.map((u) => {
               const isSelf = u.id === currentUser?.id;
               const busy = busyId === u.id;
+              const noAccessChange = u.access_status === "none" || u.access_status === "unlimited";
               return (
                 <tr key={u.id}>
                   <td>
@@ -648,84 +650,37 @@ export function AdminUsers() {
                   </td>
                   <td>{new Date(u.created_at).toLocaleDateString()}</td>
                   <td>
-                    <div className="admin-actions">
-                      {u.access_status !== "none" && u.access_status !== "unlimited" && (
-                        <button className="btn ghost" disabled={busy} onClick={() => handleExtend(u.id)}>
-                          Extend
-                        </button>
-                      )}
-                      {u.access_status !== "none" && u.access_status !== "unlimited" && (
-                        <button className="btn ghost" disabled={busy} onClick={() => handleRevokeAccess(u)}>
-                          Revoke access
-                        </button>
-                      )}
-                      {u.role !== "superadmin" && (
-                        <button className="btn ghost" disabled={busy} onClick={() => handleSetAIGenerationLimit(u)}>
-                          AI limit
-                        </button>
-                      )}
-                      {u.activation_pending && (
-                        <>
-                          <button className="btn ghost" disabled={busy} onClick={() => handleResendLink(u)}>
-                            Resend link
-                          </button>
-                          <button className="btn" disabled={busy} onClick={() => handleActivate(u)}>
-                            Activate
-                          </button>
-                        </>
-                      )}
-                      <button className="btn ghost" disabled={busy} onClick={() => startMessage(u.email)}>
-                        Message
-                      </button>
-                      {u.status === "suspended" && (
-                        <button
-                          className="btn"
-                          disabled={busy}
-                          onClick={() => withBusy(u.id, () => reinstateUser(u.id))}
-                        >
-                          Reinstate
-                        </button>
-                      )}
-                      {u.status !== "suspended" && !isSelf && (
-                        <button
-                          className="btn ghost"
-                          disabled={busy}
-                          onClick={() => {
+                    <ActionMenu
+                      ariaLabel={`Actions for ${u.email}`}
+                      disabled={busy}
+                      items={[
+                        { label: "Extend", hidden: noAccessChange, onSelect: () => handleExtend(u.id) },
+                        { label: "Revoke access", hidden: noAccessChange, onSelect: () => handleRevokeAccess(u) },
+                        { label: "AI limit", hidden: u.role === "superadmin", onSelect: () => handleSetAIGenerationLimit(u) },
+                        { label: "Resend link", hidden: !u.activation_pending, onSelect: () => handleResendLink(u) },
+                        { label: "Activate", hidden: !u.activation_pending, onSelect: () => handleActivate(u) },
+                        { label: "Message", onSelect: () => startMessage(u.email) },
+                        { label: "Reinstate", hidden: u.status !== "suspended", onSelect: () => withBusy(u.id, () => reinstateUser(u.id)) },
+                        {
+                          label: "Suspend",
+                          hidden: u.status === "suspended" || isSelf,
+                          onSelect: () => {
                             if (!window.confirm(`Suspend ${u.email}? They're signed out and can't sign in until you reinstate them.`)) return;
                             void withBusy(u.id, () => suspendUser(u.id));
-                          }}
-                        >
-                          Suspend
-                        </button>
-                      )}
-                      {u.role === "user" ? (
-                        <button
-                          className="btn ghost"
-                          disabled={busy}
-                          onClick={() => withBusy(u.id, () => promoteUser(u.id))}
-                        >
-                          Make admin
-                        </button>
-                      ) : (
-                        !isSelf && (
-                          <button
-                            className="btn ghost"
-                            disabled={busy}
-                            onClick={() => {
-                              if (!window.confirm(`Remove admin rights from ${u.email}? They become a regular member.`)) return;
-                              void withBusy(u.id, () => demoteUser(u.id));
-                            }}
-                          >
-                            Revoke admin
-                          </button>
-                        )
-                      )}
-                      {u.role !== "superadmin" && !isSelf && (
-                        <button className="btn ghost admin-delete-btn" disabled={busy} onClick={() => handleDelete(u)}>
-                          Delete
-                        </button>
-                      )}
-                    </div>
+                          },
+                        },
+                        { label: "Make admin", hidden: u.role !== "user", onSelect: () => withBusy(u.id, () => promoteUser(u.id)) },
+                        {
+                          label: "Revoke admin",
+                          hidden: u.role === "user" || isSelf,
+                          onSelect: () => {
+                            if (!window.confirm(`Remove admin rights from ${u.email}? They become a regular member.`)) return;
+                            void withBusy(u.id, () => demoteUser(u.id));
+                          },
+                        },
+                        { label: "Delete", danger: true, hidden: u.role === "superadmin" || isSelf, onSelect: () => handleDelete(u) },
+                      ]}
+                    />
                   </td>
                 </tr>
               );
