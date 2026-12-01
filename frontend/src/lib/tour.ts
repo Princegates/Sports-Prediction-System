@@ -48,7 +48,7 @@ export const TOUR_STEPS: TourStep[] = [
     icon: "mascot",
     title: "Welcome! Let's take a quick look around",
     body:
-      "This app helps you pick football games. For every game, we work out how likely each result is, and we show you why. This guide takes about two minutes.",
+      "This app helps you pick football games. For every game, we work out how likely each result is, and we show you why. This guide takes about three minutes.",
     points: [
       "Nobody can promise a win. We show chances, not guarantees.",
       "A glowing spot will show you exactly where to tap.",
@@ -111,14 +111,47 @@ export const TOUR_STEPS: TourStep[] = [
     body:
       "You can bet on many things in one game: who wins, how many goals, and more. Each kind of bet is called a market. Here you can see all of them, with our chances.",
     points: [
-      "Tap a result to add it to “My picks”. A bar shows your picks and how likely it is that all of them win.",
+      "Tap a result to add it to “My picks”. On a computer your picks wait in a panel on the right. On a phone they wait in a small slip icon.",
       "Switch between “Coupon” and “List by probability” with the two buttons at the top.",
       "“Choose markets” shows only the kinds of bets you care about.",
       "“Browse by date” lets you pick a day.",
-      "Press Copy to copy your picks.",
     ],
     tryIt: "Tap the glowing button.",
     target: ["nav-markets"],
+  },
+  {
+    id: "random",
+    icon: "markets",
+    title: "Random select: let us pick for you",
+    body:
+      "Choose your leagues, the kinds of bets and a day. Then press “Random select” and we fill your picks for you.",
+    points: [
+      "Choose how many games you want, from 3 up to 30.",
+      "We use all the kinds of bets you chose, not just one. Choose none in the list view and we use every kind.",
+      "The weaker team gets the advantage: for example “the underdog wins or draws”. The favourite is only picked to win.",
+      "Press it again for a different set. Games you don't like can be changed or removed afterwards.",
+      "More games means a much smaller chance that all of them win. Guda will pop up to warn you when it gets risky.",
+    ],
+    tryIt: "Tap the glowing button to fill your picks.",
+    tryItElse: "Open Markets and look for the orange “Random select” button under the filters.",
+    target: ["random-select"],
+    route: "/app/markets",
+  },
+  {
+    id: "mypicks",
+    icon: "picks",
+    title: "My picks: change them any time",
+    body: "Your picks stay in view while you browse, so it is easy to edit them.",
+    points: [
+      "Each pick shows its game, your choice and its chance. “Change” takes you to that game so you can tap a different result, and the ✕ removes it.",
+      "A bar shows the chance that all your picks win together. It counts up and down as you edit.",
+      "On a computer, press › to shrink the panel to a thin strip. On a phone, drag the slip icon anywhere and tap – to shrink it back.",
+      "Copy your picks, share them, or get a booking code from the same place.",
+    ],
+    tryIt: "Tap the glowing spot to look at your picks.",
+    tryItElse: "Pick a result, or press “Random select”, and your picks appear here.",
+    target: ["my-picks"],
+    route: "/app/markets",
   },
   {
     id: "picks",
@@ -142,7 +175,10 @@ export const TOUR_STEPS: TourStep[] = [
     body: "Tell us what you want, and we pick the games for you.",
     points: [
       "Tap Low, Medium or High risk to fill in the settings for you. Or set them yourself.",
-      "Choose the leagues, the days to look at, how many games you want, and the lowest chance you will accept (like 65% or more).",
+      "Choose the leagues, the days to look at, how many games you want (up to 30), and the lowest chance you will accept (like 65% or more).",
+      "Choose no kinds of bets and every game gets a different kind, with nothing repeated. We leave out bets that are almost certain but pay very little.",
+      "The weaker team gets the advantage in every slip we make.",
+      "If your settings make a long shot, Guda pops up to warn you. It only warns. You are still free to go ahead.",
       "Look over the games we found. Remove any you don't like.",
       "Copy your games, or get a booking code. A booking code is a short code you type into a betting site to load all your games at once. It works on the sites we support.",
       "Each time you generate, you use 1 run. The number of runs you have left today is shown on the page.",
@@ -190,8 +226,11 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: "theme",
     icon: "theme",
-    title: "Light mode and dark mode",
+    title: "Light mode, dark mode and the glass look",
     body: "Choose the one that is easier on your eyes. We remember your choice.",
+    points: [
+      "The app has a see-through “glass” look. If your phone feels slow, or you prefer flat panels, turn it off in Profile, under Appearance.",
+    ],
     tryIt: "Tap the glowing sun or moon button to switch.",
     target: ["theme-toggle"],
   },
@@ -201,7 +240,7 @@ export const TOUR_STEPS: TourStep[] = [
     title: "Account menu: your profile and more",
     body: "Tap your picture at the top right to open this menu.",
     points: [
-      "Profile: change your name or password, choose your emails, and take a break from the app.",
+      "Profile: change your name or password, choose your emails (including a message when a new slip is posted), switch the glass look on or off, and take a break from the app.",
       "Access code: enter a code to unlock more.",
       "Share a win: post a winning ticket.",
       "Take the tour: see this guide again.",
@@ -219,6 +258,7 @@ export const TOUR_STEPS: TourStep[] = [
       "Try: “Who is likely to win Arsenal vs Chelsea?” or “Compare Barcelona and Real Madrid.”",
       "If the button is in the way, drag it somewhere else.",
       "The full chat is part of full access.",
+      "Guda also pops up by itself to warn you when a slip is a long shot.",
     ],
     tryIt: "Look for the glowing button.",
     target: ["guda"],
@@ -237,8 +277,9 @@ export const TOUR_STEPS: TourStep[] = [
   },
 ];
 
-/** Bump to bring the tour back for people who had switched it off. */
-const TOUR_VERSION = 1;
+/** Bump to bring the tour back for people who had switched it off. 2: the
+ * revised tour (Random select, My picks, glass look, Guda's warnings). */
+const TOUR_VERSION = 2;
 
 const optOutKey = (userId: number) => `tour_optout_v${TOUR_VERSION}_${userId}`;
 const sessionKey = (userId: number) => `tour_session_v${TOUR_VERSION}_${userId}`;

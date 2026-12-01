@@ -721,6 +721,7 @@ export function Markets() {
         <button
           type="button"
           className="btn random-select-btn"
+          data-tour="random-select"
           onClick={handleRandomSelect}
           disabled={!canRandomSelect || randomBusy}
           title={
@@ -1095,6 +1096,7 @@ export function Markets() {
       {picks.length > 0 && (
         <aside
           className={`markets-picks-side${slipOpen ? " is-open" : ""}${panelMin ? " is-collapsed" : ""}`}
+          data-tour="my-picks"
           ref={picksCardRef}
           aria-label="My picks"
           style={
@@ -1253,6 +1255,7 @@ export function Markets() {
               ref={slipFab.ref}
               type="button"
               className="slip-fab"
+              data-tour="my-picks"
               style={slipFab.style}
               onPointerDown={slipFab.onPointerDown}
               onPointerMove={slipFab.onPointerMove}
