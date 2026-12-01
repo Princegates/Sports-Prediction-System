@@ -8146,3 +8146,127 @@ table.admin-table {
     animation: none;
   }
 }
+
+
+/* ---- My picks: collapse the wide-screen column to a strip. ---- */
+.picks-rail,
+.picks-side-collapse {
+  display: none;
+}
+
+@media (min-width: 1180px) {
+  .markets-layout.has-picks {
+    transition: grid-template-columns 340ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .markets-layout.has-picks.picks-min {
+    grid-template-columns: minmax(0, 1fr) 64px;
+  }
+
+  .picks-side-collapse {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface-3);
+    color: var(--text-primary);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    transition: transform 0.2s ease, background-color 0.2s ease;
+  }
+
+  .picks-side-collapse:hover {
+    transform: translateX(2px);
+    background: var(--bg-surface-2);
+  }
+
+  .markets-picks-side.is-collapsed {
+    overflow: visible;
+    max-height: none;
+  }
+
+  .markets-picks-side.is-collapsed .picks-side-card {
+    display: none;
+  }
+
+  .markets-picks-side.is-collapsed .picks-rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    width: 64px;
+    padding: 14px 0 10px;
+    box-sizing: border-box;
+    cursor: pointer;
+    color: var(--text-primary);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-card);
+    -webkit-backdrop-filter: blur(var(--glass-blur, 0px));
+    backdrop-filter: blur(var(--glass-blur, 0px));
+    animation: picks-rail-in 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+
+  .markets-picks-side.is-collapsed .picks-rail:hover {
+    border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+    box-shadow: var(--shadow-card), 0 0 22px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+
+  .picks-rail > svg {
+    color: var(--accent);
+  }
+
+  .picks-rail-count {
+    display: grid;
+    place-items: center;
+    min-width: 24px;
+    height: 24px;
+    padding: 0 6px;
+    box-sizing: border-box;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--accent-on-accent, #fff);
+    background: var(--accent);
+    animation: picks-count-pop 380ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  .picks-rail-pct {
+    font-family: var(--font-data);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-primary);
+  }
+
+  .picks-rail-chev {
+    font-size: 20px;
+    line-height: 1;
+    color: var(--text-secondary);
+    animation: picks-rail-nudge 2.4s ease-in-out infinite;
+  }
+}
+
+@keyframes picks-rail-in {
+  from { opacity: 0; transform: translateX(14px) scale(0.9); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes picks-rail-nudge {
+  0%, 60%, 100% { transform: translateX(0); }
+  80% { transform: translateX(-4px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .markets-layout.has-picks { transition: none; }
+  .markets-picks-side.is-collapsed .picks-rail,
+  .picks-rail-count,
+  .picks-rail-chev {
+    animation: none;
+  }
+}

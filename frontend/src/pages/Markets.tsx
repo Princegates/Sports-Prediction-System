@@ -281,6 +281,23 @@ export function Markets() {
   // Phone and tablet: the picks are a slip that floats as a draggable icon and
   // opens to the whole slip (on a wide screen it is the column at the right).
   const [slipOpen, setSlipOpen] = useState(false);
+  // Wide screen: the picks column can be collapsed to a slim strip so the
+  // markets get the full width; remembered on this device.
+  const [panelMin, setPanelMin] = useState(() => {
+    try {
+      return localStorage.getItem("markets_picks_collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  function collapsePanel(next: boolean) {
+    setPanelMin(next);
+    try {
+      localStorage.setItem("markets_picks_collapsed", next ? "1" : "0");
+    } catch {
+      // storage disabled -- just for this visit
+    }
+  }
   const [slipOrigin, setSlipOrigin] = useState<{ x: number; y: number } | null>(null);
   const slipFab = useDraggableFab(() => {
     const r = slipFab.ref.current?.getBoundingClientRect();
@@ -607,6 +624,7 @@ export function Markets() {
 
       const result = randomSelect(outcomesInView, selectedMarkets, randomCount, Math.random, RANDOM_SELECT_FLOOR, { stronger });
       setPicks(result.picks);
+      collapsePanel(false);
       setRandomSpin((n) => n + 1);
       if (result.picks.length === 0) {
         setRandomNote("No games to pick from with these choices. Try more days, more leagues or other markets.");
@@ -633,8 +651,6 @@ export function Markets() {
 
   return (
     <div>
-      <div className={`markets-layout${picks.length > 0 ? " has-picks" : ""}`}>
-      <div className="markets-main">
       <div className="section-header">
         <h2>Betting markets</h2>
         <span className="meta">A bookmaker-style coupon, priced by the model instead of a bookmaker.</span>
@@ -760,6 +776,8 @@ export function Markets() {
       )}
 
 
+      <div className={`markets-layout${picks.length > 0 ? " has-picks" : ""}${panelMin ? " picks-min" : ""}`}>
+      <div className="markets-main">
       {view === "coupon" ? (
         <>
           {selectedMarkets.length === 0 && (
@@ -1072,11 +1090,11 @@ export function Markets() {
 
       {/* My picks: a column beside the markets on a wide screen (sticky, so it
           stays in view while browsing and each pick can be changed or removed
-          right there), and below the list on a narrow one, where the sticky
-          bar at the bottom summarises it and its "View" button scrolls here. */}
+          right there), starting level with the market window rather than the
+          page title. On a narrow screen it is the movable slip instead. */}
       {picks.length > 0 && (
         <aside
-          className={`markets-picks-side${slipOpen ? " is-open" : ""}`}
+          className={`markets-picks-side${slipOpen ? " is-open" : ""}${panelMin ? " is-collapsed" : ""}`}
           ref={picksCardRef}
           aria-label="My picks"
           style={
@@ -1085,6 +1103,22 @@ export function Markets() {
               : undefined
           }
         >
+          {/* Collapsed (wide screen): just a strip with the count and the combined chance. */}
+          <button
+            type="button"
+            className="picks-rail"
+            onClick={() => collapsePanel(false)}
+            aria-label={`Show my picks: ${picks.length} pick${picks.length === 1 ? "" : "s"}, ${combinedPct.toFixed(0)}% combined`}
+            title="Show my picks"
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M5 3h14v18l-2.33-1.5L14.33 21 12 19.5 9.67 21 7.33 19.5 5 21V3z" />
+              <path d="M9 8h6M9 12h6" />
+            </svg>
+            <span className="picks-rail-count" key={`rail-${picks.length}`}>{picks.length}</span>
+            <span className="picks-rail-pct tabular-nums">{combinedPct >= 10 ? combinedPct.toFixed(0) : combinedPct.toFixed(1)}%</span>
+            <span className="picks-rail-chev" aria-hidden="true">‹</span>
+          </button>
           <div className="card card-pad picks-side-card">
             {/* A thin light sweeps the top edge whenever the picks change. */}
             <span className="picks-side-scan" key={`scan-${picks.length}`} aria-hidden="true" />
@@ -1107,6 +1141,15 @@ export function Markets() {
                   title="Minimise"
                 >
                   <span aria-hidden="true">–</span>
+                </button>
+                <button
+                  type="button"
+                  className="picks-side-collapse"
+                  onClick={() => collapsePanel(true)}
+                  aria-label="Minimise my picks to a strip"
+                  title="Minimise"
+                >
+                  <span aria-hidden="true">›</span>
                 </button>
               </div>
             </div>
