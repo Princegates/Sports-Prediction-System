@@ -63,6 +63,14 @@ _BACKS_A_TEAM = {
 }
 
 
+# "Home Team or Over 2.5" / "Away or Over 2.5": Yes wins if that side wins OR the
+# match has 3+ goals. A cover on the team -- but these are the stronger team's
+# advantage (owner's call, 2026-12), the one exception to "the weaker team gets
+# the cover": the stronger side is backed to win, with a high-scoring game as
+# its second way to win, and the weaker side is not backed this way.
+_STRONGER_GETS_OVER_COVER = {"Home Team or Over 2.5": "Home", "Away or Over 2.5": "Away"}
+
+
 def generation_outcomes(outcomes: list[Outcome]) -> list[Outcome]:
     """What a generated slip may pick from: the weaker team only ever with an
     advantage, the stronger team only with its slightly riskier outcome.
@@ -71,7 +79,9 @@ def generation_outcomes(outcomes: list[Outcome]) -> list[Outcome]:
     team is backed only with cover -- Double Chance with the draw, Draw No
     Bet, or +goals -- never to win outright; the stronger team only to win or
     to win by a margin (-goals), never with cover (its "1X" or Draw No Bet,
-    the safest and lowest-paying way to back it). Draws, totals and every
+    the safest and lowest-paying way to back it). The one exception is
+    "Home Team or Over 2.5" / "Away or Over 2.5" (Yes), which go only to the
+    stronger side (see _STRONGER_GETS_OVER_COVER). Draws, totals and every
     other market are untouched. Strength comes from the match's own Match
     Result probabilities; without them only the handicap rule applies.
     """
@@ -83,6 +93,9 @@ def generation_outcomes(outcomes: list[Outcome]) -> list[Outcome]:
     stronger = "Home" if result["Home Win"] >= result["Away Win"] else "Away"
     kept = []
     for o in outcomes:
+        side = _STRONGER_GETS_OVER_COVER.get(o.market)
+        if side is not None and o.selection == "Yes" and side != stronger:
+            continue
         backing = _BACKS_A_TEAM.get((o.market, o.selection))
         if backing:
             team, how = backing

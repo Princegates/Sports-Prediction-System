@@ -47,12 +47,23 @@ const BACKS: Record<string, [Side, "win" | "advantage"]> = {
   "Draw No Bet::Away": ["Away", "advantage"],
 };
 
+// "Home Team or Over 2.5" / "Away or Over 2.5" (Yes) go to the stronger side only:
+// the one exception to the weaker team getting the cover. Mirrors backend
+// engine._STRONGER_GETS_OVER_COVER.
+const STRONGER_GETS_OVER_COVER: Record<string, Side> = {
+  "Home Team or Over 2.5": "Home",
+  "Away or Over 2.5": "Away",
+};
+
 /** Whether a slip may use this outcome: the weaker team gets the advantage
  * (cover, or +goals), the stronger team is backed to win or win by a margin
- * (-goals), never with its safe cover. Everything else is untouched. Mirrors
+ * (-goals), never with its safe cover -- except "Home Team or Over 2.5" / "Away or
+ * Over 2.5", which go to the stronger side. Everything else is untouched. Mirrors
  * backend engine.generation_outcomes. Unknown strength allows everything. */
 export function weakerGetsTheAdvantage(o: BettingOutcome, stronger: Side | undefined): boolean {
   if (!stronger) return true;
+  const overCoverSide = STRONGER_GETS_OVER_COVER[o.market];
+  if (overCoverSide && o.selection === "Yes" && overCoverSide !== stronger) return false;
   const handicap = HANDICAP.exec(o.market);
   if (handicap && (o.selection === "Home" || o.selection === "Away")) {
     const line = parseFloat(handicap[2]);

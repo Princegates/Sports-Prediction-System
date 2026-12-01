@@ -932,3 +932,23 @@ def test_match_pages_and_the_headline_keep_the_double_chance_choice():
     _, outcomes = _picked_handicaps(2.2, 0.8)
     kept = {(o.market, o.selection) for o in handicaps_the_right_way_round(outcomes)}
     assert ("Double Chance", "Home/Draw") in kept
+
+
+def test_or_over_2_5_goes_to_the_stronger_team_only():
+    """"Away or Over 2.5" / "Home Team or Over 2.5" (Yes) are the stronger side's
+    advantage, the exception to the weaker team getting the cover."""
+
+    home_strong = _generation_picks(2.2, 0.8)
+    assert ("Home Team or Over 2.5", "Yes") in home_strong
+    assert ("Away or Over 2.5", "Yes") not in home_strong
+
+    away_strong = _generation_picks(0.8, 2.2)
+    assert ("Away or Over 2.5", "Yes") in away_strong
+    assert ("Home Team or Over 2.5", "Yes") not in away_strong
+
+    # Only the Over 2.5 pair, only Yes: the Under variants, the No side and the
+    # neutral Draw one are left alone.
+    for kept in (home_strong, away_strong):
+        assert ("Away or Under 2.5", "Yes") in kept and ("Home Team or Under 2.5", "Yes") in kept
+        assert ("Away or Over 2.5", "No") in kept and ("Home Team or Over 2.5", "No") in kept
+        assert ("Draw or Over 2.5", "Yes") in kept
