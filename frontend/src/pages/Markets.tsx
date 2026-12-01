@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
 import { bookPicks, createAdminPick, fetchBranding, fetchMatchesForLeagues, fetchOutcomesForLeagues } from "../api";
 import { ConfidenceTag } from "../components/MostLikelyOutcome";
@@ -9,8 +9,9 @@ import { HotPickBadge } from "../components/HotPickBadge";
 import { LeaguePicker } from "../components/LeaguePicker";
 import { MarketPicker, type MarketPreset } from "../components/MarketPicker";
 import { SiteCodes } from "../components/SiteCodes";
-import { StickySlipBar } from "../components/StickySlipBar";
+import { useDraggableFab } from "../lib/useDraggableFab";
 import { chanceLabel } from "../lib/odds";
+import { useAnimatedNumber } from "../lib/useAnimatedNumber";
 import { RANDOM_SELECT_FLOOR, randomSelect } from "../lib/randomSelect";
 import { RISKY_BELOW, ResultRiskNotice, SettingsRiskNotice } from "../components/RiskNotice";
 import { dateKeyFromIso, FixtureCalendar } from "../components/FixtureCalendar";
@@ -271,6 +272,24 @@ export function Markets() {
   const [view, setView] = useState<MarketView>(stored?.view ?? MARKET_PRESETS[0].view);
   const [days, setDays] = useState(7);
   const [picks, setPicks] = useState<BettingOutcome[]>(readStoredPicks);
+  // Picks mid-way through their fade-out (see removePick), and the combined
+  // chance as a number that counts up or down as picks come and go.
+  const [leaving, setLeaving] = useState<Set<number>>(() => new Set());
+  const combinedPct = useMemo(() => picks.reduce((p, o) => p * o.probability, 1) * 100, [picks]);
+  const shownCombined = useAnimatedNumber(combinedPct);
+
+  // Phone and tablet: the picks are a slip that floats as a draggable icon and
+  // opens to the whole slip (on a wide screen it is the column at the right).
+  const [slipOpen, setSlipOpen] = useState(false);
+  const [slipOrigin, setSlipOrigin] = useState<{ x: number; y: number } | null>(null);
+  const slipFab = useDraggableFab(() => {
+    const r = slipFab.ref.current?.getBoundingClientRect();
+    if (r) setSlipOrigin({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+    setSlipOpen(true);
+  }, "slip_fab_pos");
+  useEffect(() => {
+    if (picks.length === 0) setSlipOpen(false);
+  }, [picks.length]);
   const picksCardRef = useRef<HTMLDivElement | null>(null);
   const [featuring, setFeaturing] = useState(false);
   // A choice this browser already made outranks the site-wide default.
@@ -359,6 +378,45 @@ export function Markets() {
       .map((market) => ({ market, group: "", selections: [], outcomes: 0, mutually_exclusive: true }));
     return [...catalog, ...missing];
   }, [catalog, selectedMarkets]);
+
+  /** The side panel's ✕: the row fades out first, then the pick is removed. */
+  function removePick(o: BettingOutcome) {
+    if (leaving.has(o.match_id)) return;
+    setLeaving((prev) => new Set(prev).add(o.match_id));
+    window.setTimeout(() => {
+      setPicks((prev) => prev.filter((p) => p.match_id !== o.match_id));
+      setLeaving((prev) => {
+        const next = new Set(prev);
+        next.delete(o.match_id);
+        return next;
+      });
+    }, 230);
+  }
+
+  /** From a pick in the side panel: scroll to that game in the list (the visible
+   * copy -- the coupon draws both a table row and a phone card) and flash it, so
+   * the member can tap a different outcome there. */
+  function jumpToMatch(matchId: number) {
+    const els = Array.from(document.querySelectorAll<HTMLElement>(`[data-match-id="${matchId}"]`));
+    const el = els.find((e) => e.offsetParent !== null) ?? els[0];
+    if (!el) {
+      setRandomNote("That game isn't in the list right now (another date, league or market is showing). Change those filters to find it.");
+      return;
+    }
+    const go = () => {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.remove("markets-row-flash");
+      void el.offsetWidth; // restart the animation on a second click
+      el.classList.add("markets-row-flash");
+    };
+    // On a phone the open slip covers the list: tuck it away first.
+    if (slipOpen) {
+      setSlipOpen(false);
+      window.setTimeout(go, 260);
+    } else {
+      go();
+    }
+  }
 
   function pickedFor(matchId: number): BettingOutcome | undefined {
     return picks.find((p) => p.match_id === matchId);
@@ -549,7 +607,9 @@ export function Markets() {
   }
 
   return (
-    <div className={picks.length > 0 ? "has-sticky-slip-space" : undefined}>
+    <div>
+      <div className={`markets-layout${picks.length > 0 ? " has-picks" : ""}`}>
+      <div className="markets-main">
       <div className="section-header">
         <h2>Betting markets</h2>
         <span className="meta">A bookmaker-style coupon, priced by the model instead of a bookmaker.</span>
@@ -671,13 +731,6 @@ export function Markets() {
         </div>
       )}
 
-      {picks.length > 0 && (
-        <StickySlipBar
-          summary={`${picks.length} pick${picks.length === 1 ? "" : "s"} · ${(picks.reduce((p, o) => p * o.probability, 1) * 100).toFixed(0)}% combined`}
-          copyText={formatPicksForCopy(picks)}
-          onView={() => picksCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
-        />
-      )}
 
       {view === "coupon" ? (
         <>
@@ -745,7 +798,7 @@ export function Markets() {
                               const tops = new Set(highlightGroups.map((g) => topKeyIn(row, g)).filter(Boolean) as string[]);
                               const picked = pickedFor(row.match_id);
                               return (
-                                <tr key={row.match_id}>
+                                <tr key={row.match_id} data-match-id={row.match_id}>
                                   <td className="match-col">
                                     <div className="match-cell" style={{ cursor: "pointer" }} onClick={() => navigate(`/app/match/${row.match_id}`)}>
                                       {row.home_team} vs {row.away_team}
@@ -799,7 +852,7 @@ export function Markets() {
                         const tops = new Set(highlightGroups.map((g) => topKeyIn(row, g)).filter(Boolean) as string[]);
                         const picked = pickedFor(row.match_id);
                         return (
-                          <div className="coupon-mobile-card" key={row.match_id}>
+                          <div className="coupon-mobile-card" key={row.match_id} data-match-id={row.match_id}>
                             <div className="coupon-mobile-match" onClick={() => navigate(`/app/match/${row.match_id}`)}>
                               <div className="match-cell">
                                 {row.home_team} vs {row.away_team}
@@ -921,6 +974,7 @@ export function Markets() {
                         return (
                           <tr
                             key={`${o.match_id}-${o.market}-${o.selection}-${i}`}
+                            data-match-id={o.match_id}
                             onClick={() => navigate(`/app/match/${o.match_id}`)}
                           >
                             <td data-label="Match">
@@ -986,100 +1040,162 @@ export function Markets() {
         risk, it doesn't add the confidence.
       </p>
 
-      {/* Rendered after the browsing list rather than above it: picking an
-          outcome while scrolled deep into that list used to insert this
-          whole card above it, shoving everything the user was looking at
-          further down the page every time. StickySlipBar (shown as soon as
-          the first pick is made, further up) already surfaces a summary
-          without disturbing scroll position -- its "View" button scrolls
-          down to this card on demand instead. */}
+      </div>
+
+      {/* My picks: a column beside the markets on a wide screen (sticky, so it
+          stays in view while browsing and each pick can be changed or removed
+          right there), and below the list on a narrow one, where the sticky
+          bar at the bottom summarises it and its "View" button scrolls here. */}
       {picks.length > 0 && (
-        <div className="card card-pad" style={{ marginTop: 20 }} ref={picksCardRef}>
-          <div className="section-header" style={{ marginBottom: 12 }}>
-            <h3 style={{ margin: 0 }}>
-              My picks — {picks.length} selection{picks.length === 1 ? "" : "s"}
-            </h3>
-            <span className="meta tabular-nums">
-              {(picks.reduce((p, o) => p * o.probability, 1) * 100).toFixed(0)}% combined probability
-            </span>
-          </div>
+        <aside
+          className={`markets-picks-side${slipOpen ? " is-open" : ""}`}
+          ref={picksCardRef}
+          aria-label="My picks"
+          style={
+            slipOrigin
+              ? ({ "--slip-origin-x": `${slipOrigin.x}px`, "--slip-origin-y": `${slipOrigin.y}px` } as CSSProperties)
+              : undefined
+          }
+        >
+          <div className="card card-pad picks-side-card">
+            {/* A thin light sweeps the top edge whenever the picks change. */}
+            <span className="picks-side-scan" key={`scan-${picks.length}`} aria-hidden="true" />
+            <div className="picks-side-head">
+              <h3>
+                My picks{" "}
+                <span className="picks-side-count" key={`count-${picks.length}`}>
+                  {picks.length}
+                </span>
+              </h3>
+              <div className="picks-side-head-actions">
+                <button type="button" className="btn ghost picks-side-clear" onClick={() => setPicks([])}>
+                  Clear all
+                </button>
+                <button
+                  type="button"
+                  className="picks-side-minimize"
+                  onClick={() => setSlipOpen(false)}
+                  aria-label="Minimise the slip"
+                  title="Minimise"
+                >
+                  <span aria-hidden="true">–</span>
+                </button>
+              </div>
+            </div>
+            <div className="picks-side-chance tabular-nums">
+              <span className="picks-side-chance-num">{shownCombined >= 10 ? shownCombined.toFixed(0) : shownCombined.toFixed(1)}%</span>{" "}
+              combined
+              <span className="meta"> · the chance that all win</span>
+            </div>
+            <div
+              className={`picks-side-meter ${combinedPct >= 50 ? "safe" : combinedPct >= 20 ? "mid" : "long"}`}
+              role="img"
+              aria-label={`Combined chance ${combinedPct.toFixed(0)} percent`}
+            >
+              <span style={{ width: `${Math.max(2, Math.min(100, shownCombined))}%` }} />
+            </div>
 
-          <p className="setting-note" style={{ marginBottom: 12 }}>
-            Picked while browsing -- the percentages are the model's probability, not bookmaker odds.
-            Get a booking code for these picks below: the betting site builds the slip and sets its own
-            odds, which you'll see when you open it there. Or copy them and add them yourself.
-          </p>
-
-          <div className="predictions-table-wrapper">
-            <table className="predictions-table cards-on-mobile">
-              <tbody>
-                {picks.map((o) => (
-                  <tr key={o.match_id}>
-                    <td data-label="Match">
-                      <div className="match-cell">
-                        {o.home_team} vs {o.away_team}
-                      </div>
-                      <div className="sub">{o.league}</div>
-                    </td>
-                    <td className="sub" data-label="Market">{marketLabel(o.market)}</td>
-                    <td data-label="Selection">
+            <ul className="picks-side-list">
+              {picks.map((o, i) => (
+                <li
+                  key={`${o.match_id}-${o.market}-${o.selection}`}
+                  className={`picks-side-item${leaving.has(o.match_id) ? " is-leaving" : ""}`}
+                  style={{ "--i": Math.min(i, 12) } as CSSProperties}
+                >
+                  <div className="picks-side-main">
+                    <div className="picks-side-match">
+                      {o.home_team} vs {o.away_team}
+                    </div>
+                    <div className="picks-side-sub">
+                      {o.league} · {formatDateHeading(o.kickoff)}, {formatTime(o.kickoff)}
+                    </div>
+                    <div className="picks-side-bet">
                       <strong>{o.selection}</strong>
+                      <span className="meta"> {marketLabel(o.market)}</span>
                       {isHotPick(o.probability, o.data_quality_score, o.model_agreement_score) && (
                         <span style={{ marginLeft: 6 }}>
                           <HotPickBadge compact />
                         </span>
                       )}
-                    </td>
-                    <td className="tabular-nums" style={{ width: 60 }} data-label="Probability">
-                      {(o.probability * 100).toFixed(0)}%
-                    </td>
-                    <td style={{ width: 40 }} data-label="">
-                      <button
-                        type="button"
-                        className="btn ghost"
-                        style={{ padding: "2px 8px", fontSize: 12 }}
-                        onClick={() => togglePick(o)}
-                        aria-label="Remove"
-                      >
-                        ✕
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                    </div>
+                  </div>
+                  <div className="picks-side-end">
+                    <span className="picks-side-pct tabular-nums">{(o.probability * 100).toFixed(0)}%</span>
+                    <button
+                      type="button"
+                      className="picks-side-change"
+                      onClick={() => jumpToMatch(o.match_id)}
+                      title="Find this game in the list to pick a different outcome"
+                    >
+                      Change
+                    </button>
+                    <button
+                      type="button"
+                      className="picks-side-remove"
+                      onClick={() => removePick(o)}
+                      aria-label={`Remove ${o.home_team} vs ${o.away_team}`}
+                      title="Remove"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
 
-          <div style={{ marginTop: 14, display: "flex", gap: 10, flexWrap: "wrap" }}>
-            <CopyButton text={formatPicksForCopy(picks)} label="Copy selections" />
-            <ShareSelectionControl
-              picks={picks.map((o) => ({ match_id: o.match_id, market: o.market, selection: o.selection }))}
+            <p className="setting-note" style={{ margin: "10px 0 12px" }}>
+              The percentages are the model's probability, not bookmaker odds. Get a booking code below: the betting
+              site builds the slip and sets its own odds. Or copy the picks and add them yourself.
+            </p>
+
+            <div className="picks-side-actions">
+              <CopyButton text={formatPicksForCopy(picks)} label="Copy selections" />
+              <ShareSelectionControl
+                picks={picks.map((o) => ({ match_id: o.match_id, market: o.market, selection: o.selection }))}
+              />
+              {user?.role === "superadmin" && (
+                <button type="button" className="btn ghost" onClick={handleFeatureAsAdminPick} disabled={featuring}>
+                  {featuring ? "Featuring…" : "★ Feature as Admin Pick (no odds)"}
+                </button>
+              )}
+            </div>
+
+            <SiteCodes
+              legs={picks}
+              book={(sites) =>
+                bookPicks(
+                  picks.map((p) => ({ match_id: p.match_id, market: p.market, selection: p.selection })),
+                  sites,
+                )
+              }
             />
-            {user?.role === "superadmin" && (
-              <button
-                type="button"
-                className="btn ghost"
-                onClick={handleFeatureAsAdminPick}
-                disabled={featuring}
-              >
-                {featuring ? "Featuring…" : "★ Feature as Admin Pick (no odds)"}
-              </button>
-            )}
-            <button type="button" className="btn ghost" onClick={() => setPicks([])}>
-              Clear all
-            </button>
           </div>
+        </aside>
+      )}
+      </div>
 
-          <SiteCodes
-            legs={picks}
-            book={(sites) =>
-              bookPicks(
-                picks.map((p) => ({ match_id: p.match_id, market: p.market, selection: p.selection })),
-                sites,
-              )
-            }
-          />
-        </div>
+      {picks.length > 0 && (
+        <>
+          {slipOpen && <div className="slip-backdrop" onClick={() => setSlipOpen(false)} aria-hidden="true" />}
+          {!slipOpen && (
+            <button
+              ref={slipFab.ref}
+              type="button"
+              className="slip-fab"
+              style={slipFab.style}
+              onPointerDown={slipFab.onPointerDown}
+              onPointerMove={slipFab.onPointerMove}
+              onPointerUp={slipFab.onPointerUp}
+              aria-label={`Open my slip: ${picks.length} pick${picks.length === 1 ? "" : "s"}, ${combinedPct.toFixed(0)}% combined (drag to move)`}
+            >
+              <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M5 3h14v18l-2.33-1.5L14.33 21 12 19.5 9.67 21 7.33 19.5 5 21V3z" />
+                <path d="M9 8h6M9 12h6" />
+              </svg>
+              <span className="slip-fab-badge" key={`fab-${picks.length}`}>{picks.length}</span>
+            </button>
+          )}
+        </>
       )}
     </div>
   );

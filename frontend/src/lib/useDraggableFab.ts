@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
-const STORAGE_KEY = "chat_fab_pos";
+const DEFAULT_STORAGE_KEY = "chat_fab_pos";
 const DRAG_THRESHOLD = 6; // px of pointer movement before a press counts as a drag, not a tap
 const EDGE_MARGIN = 10;
 
@@ -17,9 +17,9 @@ interface DragState {
   dragged: boolean;
 }
 
-function readStoredPos(): Pos | null {
+function readStoredPos(storageKey: string): Pos | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (typeof parsed?.x === "number" && typeof parsed?.y === "number") return parsed;
@@ -45,15 +45,15 @@ function clamp(pos: Pos, el: HTMLElement): Pos {
  * threshold still fires `onActivate` (opening the chat dock), so dragging
  * never breaks the ordinary tap-to-open interaction.
  */
-export function useDraggableFab(onActivate: () => void) {
+export function useDraggableFab(onActivate: () => void, storageKey: string = DEFAULT_STORAGE_KEY) {
   const ref = useRef<HTMLButtonElement | null>(null);
   const [pos, setPos] = useState<Pos | null>(null);
   const drag = useRef<DragState | null>(null);
 
   useEffect(() => {
-    const stored = readStoredPos();
+    const stored = readStoredPos(storageKey);
     if (stored && ref.current) setPos(clamp(stored, ref.current));
-  }, []);
+  }, [storageKey]);
 
   useEffect(() => {
     function onResize() {
@@ -94,14 +94,14 @@ export function useDraggableFab(onActivate: () => void) {
       }
       setPos((p) => {
         try {
-          if (p) localStorage.setItem(STORAGE_KEY, JSON.stringify(p));
+          if (p) localStorage.setItem(storageKey, JSON.stringify(p));
         } catch {
           // storage disabled -- the position just won't persist across reloads
         }
         return p;
       });
     },
-    [onActivate],
+    [onActivate, storageKey],
   );
 
   const style = pos ? { left: pos.x, top: pos.y, right: "auto", bottom: "auto" } : undefined;
