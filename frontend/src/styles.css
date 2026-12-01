@@ -7595,6 +7595,15 @@ table.admin-table {
   box-shadow: var(--shadow-card);
 }
 
+/* Each frosted card is its own stacking layer, so a dropdown that opens past
+   the bottom of its card (the league and market pickers) was painted under the
+   next card down. Lift whichever surface holds an open picker above its
+   siblings; z-index inside the card cannot do it. */
+:root[data-style="glass"] :is(.card, .stack-card, .risk-preset-card, .coupon-mobile-card):has(.market-picker-panel) {
+  position: relative;
+  z-index: 40;
+}
+
 /* The sidebar and top bar read as glass strips: a hairline, no heavy shadow. */
 :root[data-style="glass"] :is(.app-sidebar, .app-topbar, .mobile-topbar, .public-topbar) {
   background: var(--bg-topbar);
