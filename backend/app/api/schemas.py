@@ -1097,6 +1097,35 @@ class SuggestCriteriaIn(BaseModel):
     style: Literal["accumulator"] | None = None
 
 
+class SlipRequestIn(BaseModel):
+    """What a member typed into AI Generation's "describe your slip" box."""
+
+    text: str = Field(min_length=1, max_length=400)
+
+
+class SlipAssistantStatusOut(BaseModel):
+    available: bool
+
+
+class SlipRequestCriteriaOut(BaseModel):
+    """The form settings read out of a request -- every field optional, and
+    every one already checked (real market and league names, clamped numbers)."""
+
+    max_legs: int | None = None
+    min_probability: float | None = None
+    markets: list[str] = []
+    leagues: list[str] = []
+    date: dt.date | None = None
+    days_ahead: int | None = None
+    style: Literal["accumulator"] | None = None
+
+
+class SlipRequestOut(BaseModel):
+    summary: str
+    criteria: SlipRequestCriteriaOut
+    notes: list[str] = []
+
+
 class SuggestRandomCriteriaIn(BaseModel):
     """What POST /api/betcodes/suggest-random searches with -- same no-price,
     no-bookmaker reasoning as SuggestCriteriaIn, but legs are drawn in

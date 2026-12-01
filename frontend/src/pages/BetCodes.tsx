@@ -28,13 +28,14 @@ import { MyCodesHistory } from "../components/MyCodesHistory";
 import { SavedSelections, SaveSelectionControl } from "../components/SavedSelections";
 import { ShareSelectionControl } from "../components/ShareSelection";
 import { SiteCodes } from "../components/SiteCodes";
+import { SlipAssistantBox } from "../components/SlipAssistantBox";
 import { StickySlipBar } from "../components/StickySlipBar";
 import { LEAGUES, useLeague } from "../components/AppShell";
 import { useAuth } from "../lib/AuthContext";
 import { quotaLabel as formatQuota, refreshAIGenerationQuota, runsLeftOf, useAIGenerationQuota } from "../lib/aiQuota";
 import { useIsMobile } from "../lib/useIsMobile";
 import { takePendingSlip } from "../lib/pendingSlip";
-import type { AdminPick, BetCodePick, ExcludedLeg, MarketSummary, MatchSummary, PublicTeaserPick, SuggestCriteria, SuggestedLeg, SuggestedPicks } from "../types";
+import type { AdminPick, BetCodePick, SlipAssistantResult, ExcludedLeg, MarketSummary, MatchSummary, PublicTeaserPick, SuggestCriteria, SuggestedLeg, SuggestedPicks } from "../types";
 import { chanceLabel } from "../lib/odds";
 import { RISK_LABELS, riskOf, systemSlipTitle } from "../lib/risk";
 import { ResultRiskNotice, SettingsRiskNotice } from "../components/RiskNotice";
@@ -509,6 +510,40 @@ export function BetCodes() {
     );
   }
 
+  // The "describe your slip" box: the AI has only read the request into form
+  // settings (already checked server-side). Anything it didn't mention goes
+  // back to the form's defaults -- not whatever an earlier slip left ticked --
+  // except the leagues, which stay as the member set them. The slip itself is
+  // then built by the normal search, which spends a run like any other.
+  function runFromAssistant(result: SlipAssistantResult) {
+    const c = result.criteria;
+    const accumulator = c.style === "accumulator";
+    const legs = c.max_legs ?? (accumulator ? RISK_PRESETS.mixed.maxLegs : DEFAULT_MAX_LEGS);
+    const floor = c.min_probability ?? (accumulator ? RISK_PRESETS.mixed.minProbability : 0.65);
+    const leagues = c.leagues.length > 0 ? c.leagues : selectedLeagues;
+    const days = c.days_ahead ?? 7;
+    setMaxLegs(legs);
+    setMinProbability(floor);
+    setMarkets(c.markets);
+    setFeatureAllMarkets(false);
+    setSelectedLeagues(leagues);
+    setSelectedDate(c.date);
+    setDaysAhead(days);
+    setActiveRisk(accumulator ? "mixed" : null);
+    setFromExternalPicks(false);
+    setLastRunWasRandom(false);
+    return runPreview(
+      () =>
+        suggestPicks({
+          max_legs: legs, min_probability: floor, markets: c.markets, leagues,
+          days_ahead: days, date_from: c.date, date_to: c.date,
+          feature_all_markets: false, style: accumulator ? "accumulator" : undefined,
+        }),
+      true,
+      "preset",
+    );
+  }
+
   // Not a risk preset -- a random 10-20 leg draw from the same candidate
   // pool, in place of the form's confidence-ranked search entirely.
   // `exclude`: see handlePreview above.
@@ -736,6 +771,8 @@ export function BetCodes() {
           <OutOfRunsPanel />
         </div>
       )}
+
+      <SlipAssistantBox busy={previewing || outOfRuns} onResult={runFromAssistant} />
 
       <div className="card card-pad" style={{ marginBottom: 20 }}>
         <div className="meta" style={{ marginBottom: 10 }}>

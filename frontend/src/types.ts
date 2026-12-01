@@ -1040,3 +1040,20 @@ export interface HubtelKeyCheck {
   secret_hint: string;
   merchant_account: string;
 }
+
+/** What the AI Generation "describe your slip" box read out of a request:
+ * form settings only, already checked by the server. It never names a game. */
+export interface SlipAssistantResult {
+  summary: string;
+  criteria: {
+    max_legs: number | null;
+    min_probability: number | null;
+    markets: string[];
+    leagues: string[];
+    /** One specific day (YYYY-MM-DD); otherwise days_ahead is the span. */
+    date: string | null;
+    days_ahead: number | null;
+    style: "accumulator" | null;
+  };
+  notes: string[];
+}

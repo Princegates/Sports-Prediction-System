@@ -1,4 +1,5 @@
 import type {
+  SlipAssistantResult,
   AdminPick,
   AdminPickTrackRecord,
   BetCodePick,
@@ -963,6 +964,19 @@ export function fetchNotice(): Promise<SiteNotice> {
  * directly with a betting site via bookPicks. */
 export function suggestPicks(criteria: SuggestCriteria): Promise<SuggestedPicks> {
   return post("/api/betcodes/suggest", criteria);
+}
+
+/** Whether an admin has set up an AI provider for the "describe your slip"
+ * box -- when false the box is hidden and the form works as before. */
+export function fetchSlipAssistantAvailable(): Promise<{ available: boolean }> {
+  return get("/api/betcodes/assistant/status");
+}
+
+/** Reads a typed request ("12 goals games from the Premier League on
+ * Saturday") into the form's settings. Builds nothing and uses no run: the
+ * page applies the settings and then calls suggestPicks. */
+export function askSlipAssistant(text: string): Promise<SlipAssistantResult> {
+  return post("/api/betcodes/assistant", { text }, 60_000);
 }
 
 /** A member's own random draw, 10-20 legs -- same real-match candidate

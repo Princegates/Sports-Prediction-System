@@ -361,6 +361,16 @@ REGISTRY: tuple[SettingSpec, ...] = (
                 "Longest a single Claude call may take before Guda falls back to the built-in answer.",
                 env_attr="assistant_agent_timeout", minimum=10, maximum=170),
 
+    SettingSpec("slip_assistant_provider", "str", "assistant", "Slip assistant: which AI reads the request",
+                "The AI Generation box where a member types what slip they want. It only turns the words "
+                "into the form's settings -- it never chooses a game. 'Gemini, then Claude' (the default) "
+                "tries the free-tier Gemini connection above first and falls back to Claude only if Gemini "
+                "is off or fails; 'Claude, then Gemini' does the reverse; the last two use one only. Claude "
+                "uses the smart-mode key, model and daily limits above. A provider that isn't set up is "
+                "skipped, so the box works with just one of them configured.",
+                choices=("gemini_then_claude", "claude_then_gemini", "gemini_only", "claude_only"),
+                default="gemini_then_claude"),
+
     # --- Guda Picks ----------------------------------------------------------
     SettingSpec("guda_picks_enabled", "bool", "picks", "Show Guda Picks",
                 "A dashboard section for outcomes a Super Admin has chosen to highlight -- "

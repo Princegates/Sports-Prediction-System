@@ -94,7 +94,10 @@ def _values_configured(values: dict) -> bool:
     return bool(values["assistant_llm_enabled"] and values["assistant_llm_base_url"])
 
 
-def _chat_completion(values: dict, system_prompt: str, user_content: str, *, max_tokens: int) -> str | None:
+def _chat_completion(
+    values: dict, system_prompt: str, user_content: str, *, max_tokens: int,
+    json_mode: bool = False, temperature: float = 0.3,
+) -> str | None:
     """Shared plumbing for both rewrite() and answer_general_question(): one
     OpenAI-compatible /chat/completions call, tolerant of any failure. The
     two differ only in what they send and why -- not in how the call is
@@ -111,9 +114,11 @@ def _chat_completion(values: dict, system_prompt: str, user_content: str, *, max
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_content},
         ],
-        "temperature": 0.3,
+        "temperature": temperature,
         "max_tokens": max_tokens,
     }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
 
     try:
         response = requests.post(url, json=payload, headers=headers, timeout=values["assistant_llm_timeout"])
@@ -165,3 +170,15 @@ def answer_general_question(db: Session, user_message: str) -> str | None:
         return None
 
     return _chat_completion(values, GENERAL_SYSTEM_PROMPT, user_message, max_tokens=400)
+
+
+def ask_json(db: Session, system_prompt: str, user_content: str, *, max_tokens: int = 900) -> str | None:
+    """One call that must come back as a JSON object (the provider is asked
+    for JSON mode and the temperature is low), or ``None`` when the extension
+    is off or the call failed. Used by the slip assistant, which only reads a
+    request into form settings -- it never asks the model for a pick."""
+
+    values = app_settings.all_values(db)
+    if not _values_configured(values):
+        return None
+    return _chat_completion(values, system_prompt, user_content, max_tokens=max_tokens, json_mode=True, temperature=0.1)

@@ -38,10 +38,15 @@ from app.api.schemas import (
     SavedSelectionOut,
     SharedSelectionOut,
     SiteCodeOut,
+    SlipAssistantStatusOut,
+    SlipRequestCriteriaOut,
+    SlipRequestIn,
+    SlipRequestOut,
     SuggestCriteriaIn,
     SuggestedPicksOut,
     SuggestRandomCriteriaIn,
 )
+from app.assistant import slip_request
 from app.betcode import sites as betting_sites
 from app.betcode.selection import (
     ACCUMULATOR_MARKETS,
@@ -173,6 +178,44 @@ def suggest(
         combined_probability=pick.combined_probability,
         candidates_considered=pick.candidates_considered,
         warnings=pick.warnings,
+    )
+
+
+@router.get("/assistant/status", response_model=SlipAssistantStatusOut)
+def slip_assistant_status(db: Session = Depends(get_db)) -> SlipAssistantStatusOut:
+    """Whether the "describe your slip" box should be shown -- an admin has
+    set up at least one AI provider for it."""
+
+    return SlipAssistantStatusOut(available=slip_request.is_available(db))
+
+
+@router.post("/assistant", response_model=SlipRequestOut)
+def slip_assistant(
+    payload: SlipRequestIn, db: Session = Depends(get_db), user: User = Depends(require_active_access)
+) -> SlipRequestOut:
+    """Reads a typed request into AI Generation's form settings. It does NOT
+    build a slip or use up a run -- the page applies these settings and then
+    calls /suggest, which is where the allowance is spent and where every leg
+    is chosen from the model's own data. The AI only fills in the form."""
+
+    enforce_key(f"slip-assistant:{user.id}", 8, 60.0)
+    if not slip_request.is_available(db):
+        raise HTTPException(status_code=503, detail="The slip assistant isn't switched on yet. Use the settings below.")
+    if not slip_request.has_allowance(db, user.id):
+        raise HTTPException(status_code=429, detail="You've used today's assistant requests. Use the settings below.")
+    result = slip_request.understand(db, payload.text, user_id=user.id)
+    if result is None:
+        raise HTTPException(status_code=502, detail="Couldn't read that just now. Try again, or use the settings below.")
+    c = result.criteria
+    return SlipRequestOut(
+        summary=result.summary,
+        criteria=SlipRequestCriteriaOut(
+            max_legs=c.get("max_legs"), min_probability=c.get("min_probability"),
+            markets=c.get("markets", []), leagues=c.get("leagues", []),
+            date=dt.date.fromisoformat(c["date"]) if c.get("date") else None,
+            days_ahead=c.get("days_ahead"), style=c.get("style"),
+        ),
+        notes=result.notes,
     )
 
 
