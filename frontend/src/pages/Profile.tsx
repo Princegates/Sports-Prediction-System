@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import {
   changePassword, fetchBranding, fetchMatchHistory, fetchReferralStats, pauseAccount, redeemAccessCode, revokeOtherSessions,
 } from "../api";
+import { GlassToggle } from "../components/GlassToggle";
 import { InstallAppCard } from "../components/InstallAppCard";
 import { Mascot } from "../components/Mascot";
 import { CopyButton } from "../components/CopyButton";
@@ -429,6 +430,10 @@ export function Profile() {
         <div className="card card-pad">
           <h3 style={{ marginTop: 0, fontSize: 14 }}>Email preferences</h3>
           <EmailPreferences />
+        </div>
+        <div className="card card-pad">
+          <h3 style={{ marginTop: 0, fontSize: 14 }}>Appearance</h3>
+          <GlassToggle />
         </div>
         <div className="card card-pad">
           <h3 style={{ marginTop: 0, fontSize: 14 }}>Devices</h3>

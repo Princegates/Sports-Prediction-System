@@ -7,6 +7,7 @@ import { AuthProvider } from "./lib/AuthContext";
 import { fetchBranding } from "./api";
 import { isPageTitleActive } from "./lib/pageMeta";
 import { THEME_OVERRIDE_KEY } from "./components/ThemeToggle";
+import { applyStyle } from "./lib/glassStyle";
 import { listenForInstallOffer, registerServiceWorker } from "./lib/pwa";
 import "./base.scss";
 import "./custom.scss";
@@ -31,6 +32,9 @@ registerServiceWorker();
 // hard reload landing directly on /login before the fetch below resolves);
 // the live fetch then wins over *that*, since the admin default may have
 // changed since the cache was written -- but never over a personal choice.
+// The glass look is applied first, before anything can paint -- see lib/glassStyle.ts.
+applyStyle();
+
 try {
   const personalTheme = localStorage.getItem(THEME_OVERRIDE_KEY);
   const cachedTheme = personalTheme || localStorage.getItem("site_theme");

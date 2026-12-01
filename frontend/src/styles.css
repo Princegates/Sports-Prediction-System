@@ -7501,3 +7501,164 @@ table.admin-table {
 @media (prefers-reduced-motion: reduce) {
   .random-select-dice { animation: none; }
 }
+
+
+/* ==========================================================================
+   GLASS LOOK  (lib/glassStyle.ts, Profile -> Appearance)
+   Frosted, translucent panels over a soft colour backdrop. Everything below
+   is scoped to :root[data-style="glass"], so the classic look is simply this
+   block not applying. It works by re-pointing the surface tokens at
+   translucent values (every component already reads them) and adding a
+   backdrop blur to the large surfaces -- not to every row or cell, which
+   would be slow on a phone.
+   ========================================================================== */
+:root[data-style="glass"] {
+  --glass-blur: 22px;
+  --glass-blur-strong: 34px;
+  --glass-saturate: 1.5;
+
+  --bg-surface: rgba(255, 255, 255, 0.07);
+  --bg-surface-2: rgba(255, 255, 255, 0.05);
+  --bg-surface-3: rgba(255, 255, 255, 0.11);
+  --bg-topbar: rgba(16, 17, 22, 0.46);
+  /* Menus, modals and sticky headers sit over moving content, so they are
+     more opaque than a card: text must stay readable whatever is behind. */
+  --glass-pop-bg: rgba(26, 27, 34, 0.78);
+
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --gridline: rgba(255, 255, 255, 0.07);
+  --baseline: rgba(255, 255, 255, 0.09);
+
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(255, 255, 255, 0.025);
+  --shadow-card: 0 10px 34px rgba(0, 0, 0, 0.34), var(--glass-edge);
+  --shadow-pop: 0 18px 50px rgba(0, 0, 0, 0.5), var(--glass-edge);
+}
+
+:root[data-style="glass"][data-theme="light"] {
+  --bg-surface: rgba(255, 255, 255, 0.6);
+  --bg-surface-2: rgba(255, 255, 255, 0.45);
+  --bg-surface-3: rgba(255, 255, 255, 0.72);
+  --bg-topbar: rgba(255, 255, 255, 0.62);
+  --glass-pop-bg: rgba(255, 255, 255, 0.86);
+
+  --border: rgba(255, 255, 255, 0.75);
+  --border-strong: rgba(21, 22, 26, 0.14);
+  --gridline: rgba(21, 22, 26, 0.07);
+  --baseline: rgba(21, 22, 26, 0.09);
+
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+  --shadow-card: 0 8px 30px rgba(70, 60, 110, 0.13), var(--glass-edge);
+  --shadow-pop: 0 18px 50px rgba(70, 60, 110, 0.22), var(--glass-edge);
+}
+
+/* The backdrop the glass blurs: soft glows in the site's accent colour, fixed
+   behind the page so panels over it look frosted rather than flat. */
+:root[data-style="glass"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(60% 48% at 8% 4%, color-mix(in srgb, var(--accent) 46%, transparent), transparent 74%),
+    radial-gradient(46% 42% at 96% 10%, color-mix(in srgb, var(--accent-2, var(--accent)) 34%, transparent), transparent 72%),
+    radial-gradient(44% 40% at 88% 52%, rgba(99, 102, 241, 0.34), transparent 72%),
+    radial-gradient(46% 40% at 14% 62%, color-mix(in srgb, var(--accent) 28%, transparent), transparent 72%),
+    radial-gradient(60% 50% at 62% 104%, rgba(99, 102, 241, 0.32), transparent 72%);
+}
+
+:root[data-style="glass"][data-theme="light"] body::before {
+  background:
+    radial-gradient(60% 48% at 8% 4%, color-mix(in srgb, var(--accent) 34%, transparent), transparent 74%),
+    radial-gradient(46% 42% at 96% 10%, color-mix(in srgb, var(--accent-2, var(--accent)) 28%, transparent), transparent 72%),
+    radial-gradient(44% 40% at 88% 52%, rgba(129, 140, 248, 0.36), transparent 72%),
+    radial-gradient(46% 40% at 14% 62%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 72%),
+    radial-gradient(60% 50% at 62% 104%, rgba(129, 140, 248, 0.34), transparent 72%);
+}
+
+/* Large surfaces: frosted. */
+:root[data-style="glass"] :is(
+  .card, .app-sidebar, .app-topbar, .mobile-topbar, .mobile-bottom-nav, .public-topbar, .sticky-slip-bar,
+  .stat-tile, .feature-card, .stack-card, .faq-item, .plan-tile, .admin-overview-tile, .status-tile,
+  .coupon-mobile-card, .risk-preset-card, .access-step, .fixture-teaser, .helpline-card, .doc-model,
+  .doc-metrics, .ls-league, .hero-panel-rows > div, .register-next-steps, .status-result-explainer,
+  .share-box, .filter-chip, .filter-select, .topbar-search, .topbar-league, .theme-toggle
+) {
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+
+:root[data-style="glass"] :is(.card, .stat-tile, .feature-card, .stack-card, .plan-tile, .admin-overview-tile, .status-tile, .coupon-mobile-card, .risk-preset-card, .access-step, .fixture-teaser) {
+  box-shadow: var(--shadow-card);
+}
+
+/* The sidebar and top bar read as glass strips: a hairline, no heavy shadow. */
+:root[data-style="glass"] :is(.app-sidebar, .app-topbar, .mobile-topbar, .public-topbar) {
+  background: var(--bg-topbar);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+
+:root[data-style="glass"] .mobile-bottom-nav {
+  background: var(--bg-topbar);
+  box-shadow: inset 0 1px 0 var(--border);
+}
+
+/* Floating layers: frosted but more opaque, with a stronger blur. */
+:root[data-style="glass"] :is(
+  .market-picker-panel, .command-modal, .chat-dock, .tour-card, .public-mobile-menu, .goal-celebration-card,
+  .cookie-banner, .account-menu, .account-menu-panel, .user-menu
+) {
+  background: var(--glass-pop-bg);
+  border: 1px solid var(--border-strong);
+  -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturate));
+  box-shadow: var(--shadow-pop);
+}
+
+/* Sticky table headers scroll over rows; a see-through header would show them. */
+:root[data-style="glass"] :is(.predictions-table th, .admin-table th, .doc-table th, .odds-grid th.match-col, .odds-grid .match-col) {
+  background: var(--glass-pop-bg);
+}
+
+:root[data-style="glass"] select option {
+  background: var(--glass-pop-bg);
+  color: var(--text-primary);
+}
+
+/* Inputs: a faint glass well rather than a flat fill. */
+:root[data-style="glass"] :is(input[type="text"], input[type="search"], input[type="email"], input[type="password"], input[type="number"], input[type="date"], textarea, select) {
+  background: var(--bg-surface-2);
+  border-color: var(--border-strong);
+}
+
+/* Where blur can't be drawn (or the visitor asked for less transparency),
+   fall back to near-solid panels so nothing is ever hard to read. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root[data-style="glass"] {
+    --bg-surface: rgba(30, 31, 38, 0.94);
+    --bg-surface-2: rgba(36, 37, 45, 0.94);
+    --bg-topbar: rgba(22, 23, 28, 0.96);
+  }
+  :root[data-style="glass"][data-theme="light"] {
+    --bg-surface: rgba(255, 255, 255, 0.95);
+    --bg-surface-2: rgba(250, 250, 252, 0.95);
+    --bg-topbar: rgba(255, 255, 255, 0.96);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-style="glass"] {
+    --bg-surface: rgba(30, 31, 38, 0.96);
+    --bg-surface-2: rgba(36, 37, 45, 0.96);
+    --bg-topbar: rgba(22, 23, 28, 0.97);
+    --glass-pop-bg: rgb(30, 31, 38);
+  }
+  :root[data-style="glass"][data-theme="light"] {
+    --bg-surface: rgba(255, 255, 255, 0.97);
+    --bg-surface-2: rgba(250, 250, 252, 0.97);
+    --bg-topbar: rgba(255, 255, 255, 0.97);
+    --glass-pop-bg: rgb(255, 255, 255);
+  }
+  :root[data-style="glass"] body::before { opacity: 0.5; }
+}
