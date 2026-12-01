@@ -12,7 +12,7 @@ import { SiteCodes } from "../components/SiteCodes";
 import { useDraggableFab } from "../lib/useDraggableFab";
 import { chanceLabel } from "../lib/odds";
 import { useAnimatedNumber } from "../lib/useAnimatedNumber";
-import { RANDOM_SELECT_FLOOR, randomSelect } from "../lib/randomSelect";
+import { RANDOM_SELECT_FLOOR, randomSelect, strongerSides } from "../lib/randomSelect";
 import { RISKY_BELOW, ResultRiskNotice, SettingsRiskNotice } from "../components/RiskNotice";
 import { dateKeyFromIso, FixtureCalendar } from "../components/FixtureCalendar";
 import { LEAGUES, TOP_LEAGUES } from "../components/AppShell";
@@ -482,6 +482,7 @@ export function Markets() {
   const [randomCount, setRandomCount] = useState(5);
   const [randomNote, setRandomNote] = useState<string | null>(null);
   const [randomSpin, setRandomSpin] = useState(0);
+  const [randomBusy, setRandomBusy] = useState(false);
 
   // -- Coupon view: every ticked market in one outcomes fetch -------------
 
@@ -580,30 +581,54 @@ export function Markets() {
     return otherLeagues.flatMap((g) => g.outcomes);
   }, [view, rowsByLeague, otherLeagues]);
 
-  const canRandomSelect = selectedMarkets.length > 0 && outcomesInView.length > 0;
+  // Any market is fine: with none chosen (the list view's "All markets") it
+  // draws from every market, leaving out near-certain lines. The coupon view
+  // needs markets chosen to show anything at all.
+  const canRandomSelect = outcomesInView.length > 0 && (selectedMarkets.length > 0 || view === "list");
 
-  function handleRandomSelect() {
-    if (!canRandomSelect) return;
+  async function handleRandomSelect() {
+    if (!canRandomSelect || randomBusy) return;
     if (picks.length > 0 && !window.confirm(`Replace your ${picks.length} current pick${picks.length === 1 ? "" : "s"} with a random selection?`)) {
       return;
     }
-    const result = randomSelect(outcomesInView, selectedMarkets, randomCount);
-    setPicks(result.picks);
-    setRandomSpin((n) => n + 1);
-    if (result.picks.length === 0) {
-      setRandomNote("No games to pick from with these choices. Try more days, more leagues or other markets.");
-      return;
+    setRandomBusy(true);
+    try {
+      // The weaker team always gets the advantage, so each game's stronger side
+      // is needed: from its Match Result chances if they're on screen, else
+      // fetched for these leagues and days.
+      let stronger = strongerSides(outcomesInView);
+      const gameIds = new Set(outcomesInView.map((o) => o.match_id));
+      if ([...gameIds].some((id) => !stronger.has(id))) {
+        const fetched = await fetchOutcomesForLeagues(leaguesToFetch, {
+          market: ["Match Result"], days_ahead: effectiveDays, min_probability: 0, limit_per_league: 500,
+        });
+        stronger = strongerSides([...outcomesInView, ...fetched.leagues.flatMap((l) => l.outcomes)]);
+      }
+
+      const result = randomSelect(outcomesInView, selectedMarkets, randomCount, Math.random, RANDOM_SELECT_FLOOR, { stronger });
+      setPicks(result.picks);
+      setRandomSpin((n) => n + 1);
+      if (result.picks.length === 0) {
+        setRandomNote("No games to pick from with these choices. Try more days, more leagues or other markets.");
+        return;
+      }
+      const combined = result.picks.reduce((p, o) => p * o.probability, 1);
+      const wanted = selectedMarkets.length;
+      setRandomNote(
+        `Picked ${result.picks.length} game${result.picks.length === 1 ? "" : "s"} across ${result.marketsUsed} market${result.marketsUsed === 1 ? "" : "s"}` +
+          (wanted > 0 && result.marketsUsed < wanted ? ` (of your ${wanted}; the rest had no game left)` : "") +
+          `, with the weaker team given the advantage. The chance that all win is ${chanceLabel(combined)}.` +
+          (result.picks.length < randomCount
+            ? ` Only ${result.picks.length} game${result.picks.length === 1 ? " is" : "s are"} available.`
+            : "") +
+          (result.relaxed ? " Some are under 55%, because every market gets a place and some rarely reach that." : "") +
+          " Click again for a different set.",
+      );
+    } catch {
+      setRandomNote("Couldn't load the teams' strengths just now, so nothing was picked. Please try again.");
+    } finally {
+      setRandomBusy(false);
     }
-    const combined = result.picks.reduce((p, o) => p * o.probability, 1);
-    setRandomNote(
-      `Picked ${result.picks.length} game${result.picks.length === 1 ? "" : "s"}: the model's best outcome in your markets, ` +
-        `the chance that all win is ${chanceLabel(combined)}.` +
-        (result.picks.length < randomCount
-          ? ` Only ${result.picks.length} game${result.picks.length === 1 ? " is" : "s are"} available.`
-          : "") +
-        (result.relaxed ? " Some are under 55%, because too few games were more likely than that." : "") +
-        " Click again for a different set.",
-    );
   }
 
   return (
@@ -681,14 +706,15 @@ export function Markets() {
           type="button"
           className="btn random-select-btn"
           onClick={handleRandomSelect}
-          disabled={!canRandomSelect}
+          disabled={!canRandomSelect || randomBusy}
           title={
-            selectedMarkets.length === 0
+            !canRandomSelect && selectedMarkets.length === 0
               ? "Choose at least one market first"
-              : "Pick the best outcome in your markets for random games"
+              : "Pick outcomes across your markets for random games, the weaker team getting the advantage"
           }
         >
-          <span key={randomSpin} className="random-select-dice" aria-hidden="true">🎲</span> Random select
+          <span key={randomSpin} className="random-select-dice" aria-hidden="true">🎲</span>{" "}
+          {randomBusy ? "Picking…" : "Random select"}
         </button>
         <label className="random-select-count">
           <span>games</span>
@@ -699,9 +725,11 @@ export function Markets() {
           </select>
         </label>
         <span className="meta random-select-hint">
-          {selectedMarkets.length === 0
+          {!canRandomSelect && selectedMarkets.length === 0
             ? "Choose your leagues, markets and date, then let us pick for you."
-            : "Picks the model's best outcome in your chosen markets, for random games."}
+            : selectedMarkets.length === 0
+              ? "Picks across every market for random games. The weaker team gets the advantage."
+              : "Picks across all your chosen markets for random games. The weaker team gets the advantage."}
         </span>
       </div>
       {randomNote && (
