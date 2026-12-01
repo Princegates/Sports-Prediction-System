@@ -137,7 +137,7 @@ const ACCURACY_OPTIONS = [
 const DEFAULT_MAX_LEGS = 8;
 const LEG_COUNT_OPTIONS = [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30];
 
-type RiskLevel = "low" | "medium" | "high";
+type RiskLevel = "low" | "medium" | "high" | "mixed";
 
 /**
  * One-click generation presets. Each fills in (and immediately runs) the
@@ -152,9 +152,13 @@ type RiskLevel = "low" | "medium" | "high";
  * as the whole catalog with every leg a different market and near-certain
  * bets left out (selection.SURE_BET_CEILING); High risk names its own list.
  */
+// The bet types of a typical high-odds accumulator of short-priced legs, as on a
+// real SportyBet slip: Double Chance & Over 1.5, the 1UP/2UP early-payout results,
+// both teams to score, Over 1.5, a team scoring, "Home / Away or Over 2.5" and
+// Double Chance. Several legs may share a type, so a long slip can be built.
 const RISK_PRESETS: Record<
   RiskLevel,
-  { label: string; description: string; minProbability: number; maxLegs: number; markets: string[] }
+  { label: string; description: string; minProbability: number; maxLegs: number; markets: string[]; style?: "accumulator" }
 > = {
   low: {
     label: "Low risk",
@@ -183,6 +187,14 @@ const RISK_PRESETS: Record<
       "Handicap -3", "Handicap +3", "Handicap -4", "Handicap +4",
       "Both Teams To Score", "Total Goals 2.5", "Total Goals 3.5",
     ],
+  },
+  mixed: {
+    label: "Mixed accumulator",
+    description: "Up to 16 short-priced games (66-84%), the bet matched to each game. Uses the markets you ticked, else a mix. Raise it to 30 below",
+    minProbability: 0.66,
+    maxLegs: 16,
+    markets: [],
+    style: "accumulator",
   },
 };
 
@@ -383,6 +395,7 @@ export function BetCodes() {
       date_from: selectedDate,
       date_to: selectedDate,
       feature_all_markets: featureAllMarkets,
+      style: activeRisk ? RISK_PRESETS[activeRisk].style : undefined,
       ...overrides,
     };
   }
@@ -469,9 +482,16 @@ export function BetCodes() {
   // handlePreview above.
   function runPreset(risk: RiskLevel, exclude: ExcludedLeg[] = []) {
     const p = RISK_PRESETS[risk];
-    setMaxLegs(p.maxLegs);
-    setMinProbability(p.minProbability);
-    setMarkets(p.markets);
+    // The accumulator style works with the markets the member ticked (not a
+    // previous preset's list; none ticked = its own mix), and keeps the leg
+    // count they raised it to (up to 30) when run again or refreshed.
+    const sameStyle = Boolean(p.style) && activeRisk === risk;
+    const presetMarkets = p.style ? (activeRisk && !RISK_PRESETS[activeRisk].style ? [] : markets) : p.markets;
+    const presetLegs = sameStyle ? maxLegs : p.maxLegs;
+    const presetFloor = sameStyle ? minProbability : p.minProbability;
+    setMaxLegs(presetLegs);
+    setMinProbability(presetFloor);
+    setMarkets(presetMarkets);
     setFeatureAllMarkets(false);
     setActiveRisk(risk);
     setFromExternalPicks(false);
@@ -480,8 +500,8 @@ export function BetCodes() {
       () =>
         suggestPicks(
           criteria({
-            max_legs: p.maxLegs, min_probability: p.minProbability, markets: p.markets,
-            feature_all_markets: false, exclude_legs: exclude,
+            max_legs: presetLegs, min_probability: presetFloor, markets: presetMarkets,
+            feature_all_markets: false, exclude_legs: exclude, style: p.style,
           }),
         ),
       exclude.length === 0,
@@ -873,7 +893,7 @@ export function BetCodes() {
                     key={n}
                     className={`filter-chip${maxLegs === n ? " active" : ""}`}
                     onClick={() => {
-                      setActiveRisk(null);
+                      setActiveRisk((r) => (r && RISK_PRESETS[r].style ? r : null));
                       setMaxLegs(n);
                     }}
                   >
@@ -897,7 +917,7 @@ export function BetCodes() {
                     key={o.value}
                     className={`filter-chip${minProbability === o.value ? " active" : ""}`}
                     onClick={() => {
-                      setActiveRisk(null);
+                      setActiveRisk((r) => (r && RISK_PRESETS[r].style ? r : null));
                       setMinProbability(o.value);
                     }}
                   >

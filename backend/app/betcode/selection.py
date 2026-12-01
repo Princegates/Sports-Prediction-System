@@ -1601,6 +1601,179 @@ def select_band_legs(
     )
 
 
+# The "accumulator" style: a long slip of short-priced legs, each in a band
+# that pays something but still lands more often than not (roughly the
+# 1.20-1.50 prices a bookmaker puts on them), every game used once, and the
+# kind of bet matched to the game rather than the safest leg picked each time:
+# a big favourite gets "2UP", a moderate one "1UP" or "Home/Away or Over 2.5",
+# an open game goals, a weaker side "to score" or the draw covered.
+ACCUMULATOR_FLOOR = 0.66
+ACCUMULATOR_CEILING = 0.84
+ACCUMULATOR_TARGET = 0.77
+ACCUMULATOR_MARKETS = (
+    "Double Chance & Total Goals 1.5",
+    "1X2 - 1UP",
+    "1X2 - 2UP",
+    "Both Teams To Score",
+    "Total Goals 1.5",
+    "Home Goals 0.5",
+    "Away Goals 0.5",
+    "Home Team or Over 2.5",
+    "Away or Over 2.5",
+)
+
+
+# Bets that back the stronger side to win. The stronger team's outcomes are
+# aimed a little lower than the rest (a slightly riskier, better-paying leg),
+# which is also what gives a favourite its 1UP / 2UP / Over 2.5 cover instead
+# of the weaker team's safer bets crowding it out.
+BACKS_THE_STRONGER_SIDE = frozenset({"1X2 - 1UP", "1X2 - 2UP", "Home Team or Over 2.5", "Away or Over 2.5"})
+STRONGER_SIDE_DISCOUNT = 0.04
+# How much less attractive each earlier use of a market makes the next one.
+REPEAT_PENALTY = 0.02
+
+# A team's own "to score" bet -> the side it belongs to.
+TEAM_TO_SCORE_SIDE = {"Home Goals 0.5": "Home", "Away Goals 0.5": "Away"}
+
+
+def _weaker_sides(db: Session, match_ids: list[int]) -> dict[int, str]:
+    """match_id -> "Home"/"Away", whichever side the latest prediction rates
+    the weaker (the lower win chance). A match with no prediction is left out."""
+
+    if not match_ids:
+        return {}
+    rows = db.execute(
+        select(Prediction.match_id, Prediction.home_win, Prediction.away_win)
+        .where(Prediction.match_id.in_(match_ids)).order_by(Prediction.created_at.asc())
+    ).all()
+    return {match_id: ("Home" if home < away else "Away") for match_id, home, away in rows}
+
+
+def select_legs_accumulator(
+    db: Session,
+    *,
+    max_legs: int,
+    min_probability: float = ACCUMULATOR_FLOOR,
+    markets: tuple[str, ...] = ACCUMULATOR_MARKETS,
+    leagues: tuple[str, ...] = (),
+    league: str | None = None,
+    days_ahead: int = DEFAULT_DAYS_AHEAD,
+    date_from: dt.date | None = None,
+    date_to: dt.date | None = None,
+    exclude_match_ids: frozenset[int] = frozenset(),
+    exclude_legs: frozenset[tuple[int, str]] = frozenset(),
+    user_salt: int | None = None,
+) -> ConfidencePick:
+    """A slip built the way a short-priced mixed accumulator is: for each game
+    the bet whose chance lands nearest the middle of the 66-84% band, not the
+    single safest leg every time.
+
+    That one rule produces the mix by itself. A heavy favourite's win is above
+    the band, so the bet that lands in it is its "2UP" (paid once it leads by
+    two); a moderate favourite's win is already in it as "1UP"; a game with no
+    clear side gets goals (Both Teams To Score, Over 1.5); a weaker side gets
+    its "to score" or a double chance. The stronger/weaker rule is already
+    applied to the pool (generation_outcomes), so a favourite is only ever
+    backed to win and an underdog only with cover.
+
+    Games are taken closest-to-the-middle first, one leg per game, no market
+    more than about a third of the slip, and the result is listed in kickoff
+    order. A slip that cannot reach ``max_legs`` is topped up past the market
+    cap before it is shortened, and says so.
+    """
+
+    floor = max(0.0, min_probability)
+    ceiling = max(ACCUMULATOR_CEILING, floor + 0.05)
+    target = min(max(ACCUMULATOR_TARGET, floor), ceiling)
+    pool = _build_random_pool(
+        db, min_probability=floor, markets=markets, leagues=leagues, league=league, days_ahead=days_ahead,
+        date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids, exclude_legs=exclude_legs,
+    )
+
+    def distance(leg: Leg) -> float:
+        aim = target - STRONGER_SIDE_DISCOUNT if leg.market in BACKS_THE_STRONGER_SIDE else target
+        return abs(leg.model_probability - aim) + abs(
+            _user_jitter(user_salt, leg.match_id, leg.market, leg.selection)
+        )
+
+    # The teams: which side of each game is the weaker one, from the match's own
+    # Match Result probabilities. A side's "to score" bet is for the weaker
+    # team (the stronger one is near-certain to score and pays nothing); the
+    # stronger team is backed to win instead (1UP / 2UP / Over 2.5 cover).
+    weaker = _weaker_sides(db, list(pool))
+
+    def fits_the_teams(leg: Leg) -> bool:
+        side = TEAM_TO_SCORE_SIDE.get(leg.market)
+        return side is None or weaker.get(leg.match_id) in (None, side)
+
+    ranked: dict[int, list[Leg]] = {}
+    for match_id, legs in pool.items():
+        in_band = sorted(
+            (l for l in legs if l.model_probability <= ceiling and fits_the_teams(l)),
+            key=lambda l: (distance(l), l.market),
+        )
+        if in_band:
+            ranked[match_id] = in_band
+
+    if not ranked:
+        return ConfidencePick(
+            legs=[], combined_probability=0.0, candidates_considered=0,
+            warnings=[
+                f"No scheduled match {_window_description(days_ahead, date_from, date_to)} has a bet between "
+                f"{floor:.0%} and {ceiling:.0%} in these markets."
+            ],
+        )
+
+    # Markets the member chose are the only ones used; the cap is a third of
+    # the slip, but never so tight that a short list of markets cannot fill it.
+    cap = max(2, math.ceil(max_legs / 3), math.ceil(max_legs / len({_market_family(m) for m in markets})))
+    # Pick one leg at a time: the nearest to the middle of the band, with each
+    # use of a market making the next one of it a little less attractive, so the
+    # slip mixes bet types as it grows instead of filling up on whichever
+    # market is nearest the middle for most games.
+    chosen: list[Leg] = []
+    per_market: Counter[str] = Counter()
+    remaining = set(ranked)
+    while remaining and len(chosen) < max_legs:
+        best: tuple[float, int, Leg] | None = None
+        for match_id in remaining:
+            for leg in ranked[match_id]:
+                if per_market[leg.market] >= cap:
+                    continue
+                score = distance(leg) + REPEAT_PENALTY * per_market[leg.market]
+                if best is None or (score, match_id) < (best[0], best[1]):
+                    best = (score, match_id, leg)
+        if best is None:  # every market is at its cap: top up past it rather than stop short
+            match_id = min(remaining, key=lambda mid: (distance(ranked[mid][0]), mid))
+            leg = ranked[match_id][0]
+        else:
+            _, match_id, leg = best
+        chosen.append(leg)
+        per_market[leg.market] += 1
+        remaining.discard(match_id)
+
+    chosen.sort(key=lambda l: (l.kickoff, l.match_id))
+    combined_probability = 1.0
+    for leg in chosen:
+        combined_probability *= leg.model_probability
+
+    warnings: list[str] = []
+    if len(chosen) < max_legs:
+        warnings.append(
+            f"Only {len(chosen)} game(s) have a bet between {floor:.0%} and {ceiling:.0%} right now -- fewer than "
+            f"the {max_legs} asked for. Widen the dates or leagues for more."
+        )
+    if chosen:
+        warnings.append(
+            f"Each leg is a likely-but-not-certain bet ({floor:.0%}-{ceiling:.0%}), one per game, so the slip "
+            f"lands together about {combined_probability:.1%} of the time."
+        )
+    return ConfidencePick(
+        legs=chosen, combined_probability=combined_probability,
+        candidates_considered=len(ranked), warnings=warnings,
+    )
+
+
 # Independent of which risk preset (if any) produced a slip -- labels the
 # *resulting* combined probability, the same "result, not input" reasoning
 # BetCodes.tsx's own resultRiskLabel uses on the frontend, mirrored here so

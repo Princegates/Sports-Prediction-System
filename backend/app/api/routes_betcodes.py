@@ -44,10 +44,12 @@ from app.api.schemas import (
 )
 from app.betcode import sites as betting_sites
 from app.betcode.selection import (
+    ACCUMULATOR_MARKETS,
     AI_PICKS_LEAGUES,
     ConfidencePick,
     Leg,
     resolve_legs_unpriced,
+    select_legs_accumulator,
     select_legs_by_confidence,
     select_legs_featuring_every_market,
     select_random_legs,
@@ -149,9 +151,16 @@ def suggest(
             exclude_legs=frozenset((leg.match_id, leg.market) for leg in payload.exclude_legs),
             user_salt=user.id,
         )
-        if payload.markets:
+        if payload.style == "accumulator":
+            accumulator = {k: v for k, v in common.items() if k != "min_probability"}
+            pick: ConfidencePick = select_legs_accumulator(
+                db, markets=tuple(payload.markets) or ACCUMULATOR_MARKETS,
+                **({"min_probability": payload.min_probability} if payload.min_probability is not None else {}),
+                **accumulator,
+            )
+        elif payload.markets:
             engine = select_legs_featuring_every_market if payload.feature_all_markets else select_legs_by_confidence
-            pick: ConfidencePick = engine(db, markets=tuple(payload.markets), **common)
+            pick = engine(db, markets=tuple(payload.markets), **common)
         else:
             # No market chosen: the whole catalog, every leg a different
             # market, sure bets left out (see selection.SURE_BET_CEILING).

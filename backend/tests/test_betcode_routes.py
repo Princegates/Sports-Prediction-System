@@ -8,6 +8,8 @@ from __future__ import annotations
 import datetime as dt
 
 import pytest
+
+from app.betcode.selection import ACCUMULATOR_CEILING, ACCUMULATOR_FLOOR, ACCUMULATOR_MARKETS
 from fastapi.testclient import TestClient
 
 from app.timeutil import utcnow
@@ -1066,3 +1068,31 @@ def test_with_no_market_chosen_every_leg_is_a_different_market(auth_headers, var
     assert len(markets) == len(set(markets)), markets          # no market repeated
     assert not set(markets) & SURE_BET_MARKETS                 # no sure-bet lines
     assert all(leg["model_probability"] <= SURE_BET_CEILING for leg in legs)
+
+
+@pytest.mark.parametrize("legs_asked", [16, 30])
+def test_the_accumulator_style_builds_a_sample_style_slip(auth_headers, varied_matches, legs_asked):
+    """The "accumulator" style: many legs between 66% and 84%, one per game, a
+    mix of bet types, with no markets chosen (the default accumulator set)."""
+
+    response = client.post(
+        "/api/betcodes/suggest", json={"max_legs": legs_asked, "style": "accumulator"}, headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    legs = response.json()["legs"]
+    markets = [leg["market"] for leg in legs]
+
+    assert legs
+    assert set(markets) <= set(ACCUMULATOR_MARKETS)
+    assert len(set(leg["match_id"] for leg in legs)) == len(legs)            # one leg per game
+    assert max(markets.count(m) for m in set(markets)) <= max(2, -(-legs_asked // 3))
+    assert all(ACCUMULATOR_FLOOR <= leg["model_probability"] <= ACCUMULATOR_CEILING for leg in legs)
+
+
+def test_the_accumulator_style_only_uses_the_markets_chosen(auth_headers, varied_matches):
+    chosen = ["Total Goals 1.5", "Both Teams To Score"]
+    response = client.post(
+        "/api/betcodes/suggest", json={"max_legs": 10, "style": "accumulator", "markets": chosen}, headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    assert {leg["market"] for leg in response.json()["legs"]} <= set(chosen)

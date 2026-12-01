@@ -153,6 +153,12 @@ def _build_markets() -> dict[tuple[str, str], Selection]:
     add("Double Chance", "10", None, double_chance)
     add("Both Teams To Score", "29", None, yes_no)
     add("Draw No Bet", "11", None, {"Home": "4", "Away": "5"})
+    # SportyBet's early-payout results (read off an event's market list): paid as
+    # a win the moment the pick leads by 1 (60200) or 2 (60100). No specifier;
+    # outcome ids are the plain 1X2 ones. Home and Away only -- see
+    # app.outcomes.early_payout.
+    add("1X2 - 1UP", "60200", None, {"Home": "1", "Away": "3"})
+    add("1X2 - 2UP", "60100", None, {"Home": "1", "Away": "3"})
     # SportyBet's own "Home No Bet"/"Away No Bet" (markets 12/13) -- the
     # same void-on-one-result shape Draw No Bet above already is, just
     # voiding a different result. Fixed outcome ids, same pattern.

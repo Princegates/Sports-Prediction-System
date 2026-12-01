@@ -90,6 +90,7 @@ export const MARKET_PRESETS: { key: MarketPresetKey; label: string; markets: str
 const QUICK_PICKS: MarketPreset[] = [
   ...MARKET_PRESETS.filter((p) => p.markets.length > 0),
   { label: "1X2 + GG/NG + O/U 2.5", markets: ["Match Result", "Both Teams To Score", "Total Goals 2.5"] },
+  { label: "Early payout (1UP / 2UP)", markets: ["1X2 - 1UP", "1X2 - 2UP"] },
   { label: "Goal lines", markets: ["Total Goals 1.5", "Total Goals 2.5", "Total Goals 3.5"] },
   { label: "Half-time", markets: ["HT Result", "HT Total Goals 0.5", "HT Total Goals 1.5"] },
   { label: "1st & 2nd half goals", markets: ["HT Total Goals 0.5", "HT Total Goals 1.5", "2H Total Goals 0.5", "2H Total Goals 1.5"] },

@@ -27,7 +27,7 @@ interface Props {
   loading?: boolean;
 }
 
-const MAIN_MARKETS = ["Match Result", "Double Chance", "Both Teams To Score", "Draw No Bet"];
+const MAIN_MARKETS = ["Match Result", "Double Chance", "Both Teams To Score", "Draw No Bet", "1X2 - 1UP", "1X2 - 2UP"];
 
 const CATEGORY_ORDER = ["Main", "Total goals", "Team goals & clean sheets", "Corners", "Scores & margins", "Combos", "Half-time"];
 

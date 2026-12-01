@@ -60,6 +60,12 @@ _BACKS_A_TEAM = {
     ("Double Chance", "Draw/Away"): ("Away", "advantage"),
     ("Draw No Bet", "Home"): ("Home", "advantage"),
     ("Draw No Bet", "Away"): ("Away", "advantage"),
+    # Early payout "1UP"/"2UP": a team backed to win, paid early if it leads. A
+    # win bet, so the stronger side only (the sample slips these are on favourites).
+    ("1X2 - 1UP", "Home"): ("Home", "win"),
+    ("1X2 - 1UP", "Away"): ("Away", "win"),
+    ("1X2 - 2UP", "Home"): ("Home", "win"),
+    ("1X2 - 2UP", "Away"): ("Away", "win"),
 }
 
 

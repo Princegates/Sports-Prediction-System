@@ -819,6 +819,11 @@ export interface SuggestCriteria {
    * specifically to see all of them on the slip. Only meaningful with a
    * non-empty `markets`. */
   feature_all_markets?: boolean;
+  /** "accumulator": a long slip of short-priced legs (66-84%), one per game,
+   * the kind of bet matched to the game (1UP/2UP on favourites, goals on open
+   * games, "to score" for the weaker side). With no `markets` it picks from its
+   * own mix of bet types; with `markets` it uses only those. */
+  style?: "accumulator";
   /** Matches to leave out of the search -- Refresh sends back whatever the
    * previous search returned, so running the exact same criteria again
    * surfaces a genuinely different combination instead of the identical,

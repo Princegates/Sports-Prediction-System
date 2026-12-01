@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 
 from app.outcomes.registry import HT_OR_FT_MARKET
+from app.outcomes.early_payout import EARLY_PAYOUT_MARKETS
 from app.outcomes.result_or import RESULT_OR_MARKETS, wins as result_or_wins
 
 _OU_RE = re.compile(r"^(?:HT |2H )?(?:Total|Home|Away) Goals (\d+(?:\.\d+)?)$")
@@ -48,6 +49,29 @@ def _half_score(
 
 def _result_1x2(home: int, away: int) -> str:
     return "H" if home > away else ("A" if home < away else "D")
+
+
+def _early_payout(
+    up: int, selection: str, home: int, away: int, ht_home: int | None, ht_away: int | None
+) -> bool | None:
+    """"1X2 - 1UP" / "2UP": the team wins at full time, OR was ``up`` goals ahead at some
+    point. The final score and half-time score often settle it, and where they
+    cannot (it scored enough but didn't win and wasn't that far ahead at half-time,
+    so it depends on when the goals came) this says "unknown" and a person settles it."""
+
+    if selection == "Home":
+        mine, theirs, ht_mine, ht_theirs = home, away, ht_home, ht_away
+    elif selection == "Away":
+        mine, theirs, ht_mine, ht_theirs = away, home, ht_away, ht_home
+    else:
+        return None
+    if mine > theirs:
+        return True
+    if mine < up:
+        return False  # never scored enough goals to have led by `up`
+    if ht_mine is not None and ht_theirs is not None and ht_mine - ht_theirs >= up:
+        return True
+    return None
 
 
 def grade_outcome(
@@ -135,6 +159,9 @@ def grade_outcome(
         if selection not in ("Yes", "No"):
             return None
         return result_or_wins(market, home_score, away_score) == (selection == "Yes")
+
+    if market in EARLY_PAYOUT_MARKETS:
+        return _early_payout(EARLY_PAYOUT_MARKETS[market], selection, home_score, away_score, ht_home_score, ht_away_score)
 
     handicap = _HANDICAP_RE.match(market)
     if handicap:

@@ -175,6 +175,7 @@ export const TOUR_STEPS: TourStep[] = [
     body: "Tell us what you want, and we pick the games for you.",
     points: [
       "Tap Low, Medium or High risk to fill in the settings for you. Or set them yourself.",
+      "“Mixed accumulator” builds a long slip in one tap: up to 16 short-priced games (you can raise it to 30), one bet per game, matched to the game. Favourites get 1UP or 2UP (paid early if they go ahead), open games get goals, and the weaker team gets a “to score” bet. It uses the kinds of bets you ticked, or its own mix if you ticked none.",
       "Choose the leagues, the days to look at, how many games you want (up to 30), and the lowest chance you will accept (like 65% or more).",
       "Choose no kinds of bets and every game gets a different kind, with nothing repeated. We leave out bets that are almost certain but pay very little.",
       "The weaker team gets the advantage in every slip we make.",

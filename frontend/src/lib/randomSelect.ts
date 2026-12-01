@@ -45,6 +45,12 @@ const BACKS: Record<string, [Side, "win" | "advantage"]> = {
   "Double Chance::Draw/Away": ["Away", "advantage"],
   "Draw No Bet::Home": ["Home", "advantage"],
   "Draw No Bet::Away": ["Away", "advantage"],
+  // Early payout 1UP / 2UP: a team backed to win, paid early if it leads. The
+  // stronger side only. Mirrors backend engine._BACKS_A_TEAM.
+  "1X2 - 1UP::Home": ["Home", "win"],
+  "1X2 - 1UP::Away": ["Away", "win"],
+  "1X2 - 2UP::Home": ["Home", "win"],
+  "1X2 - 2UP::Away": ["Away", "win"],
 };
 
 // "Home Team or Over 2.5" / "Away or Over 2.5" (Yes) go to the stronger side only:

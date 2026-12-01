@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -1090,6 +1091,10 @@ class SuggestCriteriaIn(BaseModel):
     # already shown. The match stays eligible, so a refresh can move a game to
     # a different market instead of only swapping games.
     exclude_legs: list[ExcludedLegIn] = []
+    # "accumulator": a long slip of short-priced legs, one per game, the kind of
+    # bet matched to the game (see select_legs_accumulator). Anything else is
+    # the usual safest-first search.
+    style: Literal["accumulator"] | None = None
 
 
 class SuggestRandomCriteriaIn(BaseModel):

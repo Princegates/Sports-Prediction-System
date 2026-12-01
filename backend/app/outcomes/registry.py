@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from types import SimpleNamespace
 
+from app.outcomes.early_payout import EARLY_PAYOUT_GROUPS, EARLY_PAYOUT_MARKETS, LEAD_PHRASE, group_for as early_payout_group, up_probabilities
 from app.outcomes.result_or import CONDITION_PHRASE, RESULT_OR_GROUPS, RESULT_OR_MARKETS, SIDE_PHRASE, group_for, wins as result_or_wins
 from app.prediction_models.corners_model import build_corners_matrix, markets_from_corners_matrix
 from app.prediction_models.poisson_model import HT_MAX_GOALS, build_score_matrix, markets_from_matrix
@@ -46,6 +47,9 @@ DOMINANT_UNION_GROUPS = frozenset({
     # of two events, so always at least as likely as each alone -- they would
     # fill the headline and "what else" slots by restating a real pick loosely.
     *RESULT_OR_GROUPS,
+    # "1X2 - 1UP" / "2UP" (app.outcomes.early_payout): a team's chance of leading by
+    # N at any point or winning, so always at least its plain win chance.
+    *EARLY_PAYOUT_GROUPS,
     # "1st Half Result or Match Result": Home = home leads at half-time OR wins.
     "ht_or_ft_result",
 })
@@ -190,6 +194,21 @@ def matrix_derived_outcomes(lambda_home: float, lambda_away: float, matches_avai
                     "Home team wins, with the stake refunded if the match is drawn."),
             Outcome("Draw No Bet", "Away", away_win / no_draw, "draw_no_bet", 5,
                     "Away team wins, with the stake refunded if the match is drawn."),
+        ]
+
+    # -- 1UP / 2UP early payout (category 1b) ----------------------------------
+    # SportyBet's "1X2 - 1UP" and "1X2 - 2UP": paid early as a win the moment the
+    # team leads by 1 (or 2), else settled as a plain full-time result. Home and
+    # Away only -- the Draw selection is exactly Match Result's Draw. See
+    # app.outcomes.early_payout for how the chance is worked out.
+    for market, up in EARLY_PAYOUT_MARKETS.items():
+        home_up, away_up = up_probabilities(lambda_home, lambda_away, up)
+        lead = LEAD_PHRASE[up]
+        outcomes += [
+            Outcome(market, "Home", home_up, early_payout_group(up, "Home"), 5,
+                    f"Home team wins, or at any point goes {lead} ahead (paid as a win at that moment, even if the match is then drawn or lost)."),
+            Outcome(market, "Away", away_up, early_payout_group(up, "Away"), 5,
+                    f"Away team wins, or at any point goes {lead} ahead (paid as a win at that moment, even if the match is then drawn or lost)."),
         ]
 
     # -- Home/Away No Bet (category 1a) ----------------------------------
