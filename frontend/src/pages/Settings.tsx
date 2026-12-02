@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { checkBettingSites, fetchSettings, fetchSystemStatus, saveSettings, sendTestEmail, testGithubConnection, testHubtelKeys } from "../api";
 import { ACCENT_PROFILES } from "../lib/accentProfiles";
+import { CopyButton } from "../components/CopyButton";
 import { ErrorState } from "../components/ErrorState";
 import { MARKET_PRESETS } from "./Markets";
 import type { BettingSiteCheck, HubtelKeyCheck, SettingSpec, SettingsPayload, SystemStatus } from "../types";
@@ -42,6 +43,47 @@ function relative(iso: string | null): string {
   if (hours < 1) return "just now";
   if (hours < 24) return `${Math.round(hours)}h ago`;
   return `${Math.round(hours / 24)}d ago`;
+}
+
+/** The addresses Hubtel's certification tool needs, built from the SAVED Public API URL so they can be copied
+ * rather than typed. Warns when the saved value could never be reached by Hubtel (not https, a port, localhost
+ * or a bare IP) -- the usual cause of "connection refused" in their tester. */
+function HubtelAddresses({ apiBase, dirty }: { apiBase: string; dirty: boolean }) {
+  const base = apiBase.trim().replace(/\/+$/, "");
+  const host = base.replace(/^https?:\/\//, "");
+  const problem = !base
+    ? "Set the Public API URL above and save, and the addresses to give Hubtel appear here."
+    : !/^https:\/\//.test(base)
+      ? "The Public API URL must start with https://"
+      : /^(localhost|127\.|\d+\.\d+\.\d+\.\d+)/.test(host) || /:\d+(\/|$)/.test(host) || host.includes("/")
+        ? "The Public API URL must be a plain https address: no localhost, IP number, port or path (Hubtel can't reach those)."
+        : null;
+  const callback = `${base}/api/payments/hubtel/callback`;
+  const probe = `${base}/hubtel/certification/orders/<ClientReference>`;
+  return (
+    <div style={{ marginTop: 14 }}>
+      <h4 style={{ margin: "0 0 6px" }}>Addresses to give Hubtel</h4>
+      <p className="setting-help" style={{ margin: "0 0 8px" }}>
+        Built from the saved Public API URL{dirty ? " (save your changes first, these use what is saved)" : ""}.
+      </p>
+      {problem && <p className="auth-error" role="alert" style={{ margin: "0 0 8px" }}>{problem}</p>}
+      {base && (
+        <div style={{ display: "grid", gap: 8 }}>
+          <div>
+            <div className="setting-help">Callback URL (payment notifications)</div>
+            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+              <code style={{ wordBreak: "break-all" }}>{callback}</code>
+              <CopyButton text={callback} label="Copy" />
+            </div>
+          </div>
+          <div>
+            <div className="setting-help">Certification probe (Hubtel calls this itself; needs the switch above on)</div>
+            <code style={{ wordBreak: "break-all" }}>{probe}</code>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function Settings() {
@@ -315,6 +357,8 @@ export function Settings() {
           {GROUP_NOTES[group] && <p className="setting-note">{GROUP_NOTES[group]}</p>}
 
           <div className="settings-grid">{payload.specs.filter((s) => s.group === group).map(renderField)}</div>
+
+          {group === "payments" && <HubtelAddresses apiBase={String(payload.values["public_api_url"] ?? "")} dirty={dirty} />}
 
           {group === "payments" && (
             <div style={{ marginTop: 14 }}>
