@@ -145,8 +145,11 @@ def _call(
             if error_response is not None:
                 detail = f"{detail} -- body: {error_response.text[:500]}"
             logger.warning("Assistant LLM call unavailable (%s)", detail)
-            reason = f"HTTP {error_response.status_code}: {error_response.text[:160]}" if error_response is not None \
-                else f"{type(exc).__name__}: {str(exc)[:160]}"
+            if error_response is not None:
+                code = getattr(error_response, "status_code", None)
+                reason = f"HTTP {code if code is not None else 'error'}: {str(getattr(error_response, 'text', ''))[:160]}"
+            else:
+                reason = f"{type(exc).__name__}: {str(exc)[:160]}"
             return None, reason
         text = (content or "").strip()
         if text:
