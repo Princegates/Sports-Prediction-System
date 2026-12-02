@@ -1,0 +1,56 @@
+# Emails members that online payment is working again -- see
+# scripts/send_payment_back_email.py. A one-time broadcast, so workflow_dispatch only, never scheduled.
+# A dry run by default (reports who would be emailed and shows the message, sends nothing); type
+# "yes" in "send" to actually send. Re-running never emails anyone twice, so a long list can be sent
+# over several runs.
+name: Send payment-back email
+
+on:
+  workflow_dispatch:
+    inputs:
+      audience:
+        description: "all = every active member; tried = only people whose payment attempt failed before reaching Hubtel (last 30 days)"
+        required: false
+        default: "tried"
+        type: choice
+        options: ["tried", "all"]
+      limit:
+        description: "Most emails this run (the rest go on the next run)."
+        required: false
+        default: "100"
+      send:
+        description: "Type yes to actually send. Anything else is a dry run."
+        required: false
+        default: "no"
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Send
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          AUDIENCE: ${{ inputs.audience }}
+          LIMIT: ${{ inputs.limit }}
+          SEND: ${{ inputs.send }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "DATABASE_URL secret is not set."
+            exit 1
+          fi
+          ARGS=(--audience "$AUDIENCE" --limit "$LIMIT")
+          [ "$SEND" = "yes" ] && ARGS+=(--send)
+          python scripts/send_payment_back_email.py "${ARGS[@]}"
