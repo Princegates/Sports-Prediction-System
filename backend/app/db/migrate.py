@@ -413,16 +413,17 @@ def _structure_mistyped_price_label(engine: Engine) -> None:
 
 
 _BOOKING_LIMIT_MARKER = "booking_code_limit_v1"
-_BOOKING_LIMIT_DEFAULT = "10"
 
 
 def _reset_limit_for_booking_codes(engine: Engine) -> None:
     """One-time switch of the daily limit from AI Generation runs to booking
-    codes: the stored limit (whatever it was for runs) goes back to the new
-    default of 10, and today's usage rows -- which counted runs, not codes --
-    are cleared so nobody starts the new rule already out. Runs once, guarded
-    by a marker row in app_settings, so an admin who later changes the limit
-    isn't reset again on the next deploy. Idempotent."""
+    codes: the stored limit (whatever it was for runs) is removed so the new
+    default of 10 applies, and today's usage rows -- which counted runs, not
+    codes -- are cleared so nobody starts the new rule already out. Runs once,
+    guarded by a marker row in app_settings (not a setting, so it is never
+    listed as one), so an admin who later changes the limit isn't reset again
+    on the next deploy. Writes no limit of its own, so a fresh database ends
+    up with no saved settings but the marker. Idempotent."""
 
     inspector = inspect(engine)
     tables = inspector.get_table_names()
@@ -431,15 +432,10 @@ def _reset_limit_for_booking_codes(engine: Engine) -> None:
     with engine.begin() as conn:
         if conn.execute(text("SELECT 1 FROM app_settings WHERE key = :k"), {"k": _BOOKING_LIMIT_MARKER}).first():
             return
-        stamp = utcnow().isoformat(sep=" ")
         conn.execute(text("DELETE FROM app_settings WHERE key = 'ai_generation_daily_limit'"))
         conn.execute(
-            text("INSERT INTO app_settings (key, value, updated_at) VALUES ('ai_generation_daily_limit', :v, :t)"),
-            {"v": _BOOKING_LIMIT_DEFAULT, "t": stamp},
-        )
-        conn.execute(
             text("INSERT INTO app_settings (key, value, updated_at) VALUES (:k, '1', :t)"),
-            {"k": _BOOKING_LIMIT_MARKER, "t": stamp},
+            {"k": _BOOKING_LIMIT_MARKER, "t": utcnow().isoformat(sep=" ")},
         )
         if "ai_generation_log" in tables:
             conn.execute(text("DELETE FROM ai_generation_log"))

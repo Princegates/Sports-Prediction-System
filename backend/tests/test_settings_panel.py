@@ -95,6 +95,12 @@ def test_unset_values_fall_back_to_the_environment(db_session, admin):
     assert client.get("/api/admin/settings", headers=_headers(admin)).json()["overridden"] == []
 
 
+def test_an_internal_marker_row_is_never_listed_as_an_override(db_session, admin):
+    db_session.merge(AppSetting(key="booking_code_limit_v1", value="1"))  # already there on Postgres (init_db)
+    db_session.commit()
+    assert client.get("/api/admin/settings", headers=_headers(admin)).json()["overridden"] == []
+
+
 def test_reset_removes_the_override_rather_than_blanking_it(db_session, admin):
     client.patch("/api/admin/settings", json={"values": {"smtp_host": "smtp.example.com"}}, headers=_headers(admin))
     assert db_session.get(AppSetting, "smtp_host") is not None

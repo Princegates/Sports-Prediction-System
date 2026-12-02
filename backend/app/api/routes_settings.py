@@ -63,7 +63,8 @@ def _spec_out(spec: app_settings.SettingSpec) -> SettingSpecOut:
 @router.get("/settings", response_model=SettingsOut)
 def read_settings(db: Session = Depends(get_db)) -> SettingsOut:
     values = app_settings.all_values(db)
-    overridden = {row.key for row in db.execute(select(AppSetting)).scalars()}
+    # Only real settings: a row that is not one (a one-time migration's marker) is not an override.
+    overridden = {row.key for row in db.execute(select(AppSetting)).scalars() if row.key in app_settings.BY_KEY}
 
     safe: dict[str, object] = {}
     secrets_set: dict[str, bool] = {}
@@ -238,5 +239,7 @@ def system_status(db: Session = Depends(get_db)) -> SystemStatusOut:
         calibrator_files=calibrators,
         models_built_at=newest_model,
         email_configured=mailer.is_configured(db),
-        settings_overridden=db.execute(select(func.count()).select_from(AppSetting)).scalar() or 0,
+        settings_overridden=db.execute(
+            select(func.count()).select_from(AppSetting).where(AppSetting.key.in_(list(app_settings.BY_KEY)))
+        ).scalar() or 0,
     )

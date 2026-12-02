@@ -241,7 +241,7 @@ def _old_limit_database():
     return old
 
 
-def test_switching_to_booking_codes_resets_the_old_run_limit_and_usage_once():
+def test_switching_to_booking_codes_drops_the_old_run_limit_and_usage_once():
     from sqlalchemy import text
 
     old = _old_limit_database()
@@ -249,7 +249,7 @@ def test_switching_to_booking_codes_resets_the_old_run_limit_and_usage_once():
 
     with old.begin() as conn:
         values = dict(conn.execute(text("SELECT key, value FROM app_settings")).all())
-        assert values["ai_generation_daily_limit"] == "10"
+        assert "ai_generation_daily_limit" not in values  # the old run limit is gone: the default (10) applies
         assert values["betcode_max_legs"] == "6"  # nothing else is touched
         assert conn.execute(text("SELECT COUNT(*) FROM ai_generation_log")).scalar() == 0  # old runs aren't codes
 
@@ -262,7 +262,7 @@ def test_the_booking_code_reset_never_runs_twice(db_session):
     old = _old_limit_database()
     migrate._reset_limit_for_booking_codes(old)
     with old.begin() as conn:
-        conn.execute(text("UPDATE app_settings SET value = '25' WHERE key = 'ai_generation_daily_limit'"))
+        conn.execute(text("INSERT INTO app_settings (key, value) VALUES ('ai_generation_daily_limit', '25')"))
         conn.execute(text("INSERT INTO ai_generation_log (id, user_id, created_at) VALUES (2, 1, '2026-12-02 09:00:00')"))
 
     migrate._reset_limit_for_booking_codes(old)
@@ -276,3 +276,13 @@ def test_the_booking_code_reset_is_a_noop_before_the_tables_exist():
     from sqlalchemy import create_engine
 
     migrate._reset_limit_for_booking_codes(create_engine("sqlite://"))  # must not raise
+
+
+def test_the_booking_code_reset_saves_no_setting_in_a_fresh_database(db_session):
+    """A new database has nothing to reset, so the only row it gets is the (hidden) marker."""
+
+    from sqlalchemy import text
+
+    keys = [r[0] for r in db_session.execute(text("SELECT key FROM app_settings")).all()]
+    assert "ai_generation_daily_limit" not in keys
+    assert set(keys) <= {migrate._BOOKING_LIMIT_MARKER}
