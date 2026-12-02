@@ -41,12 +41,12 @@ def admin(db_session):
     return _make_user(db_session, "slip-admin@example.com", role="superadmin")
 
 
-def _pick(db, label="Saturday Acca", hours_to_kickoff=30):
+def _pick(db, label="Saturday Acca", hours_to_kickoff=30, base=None):
     home = Team(name=f"{label} H", league="League One", aliases=[])
     away = Team(name=f"{label} A", league="League One", aliases=[])
     db.add_all([home, away])
     db.commit()
-    m = Match(league="League One", season="2526", date=utcnow() + dt.timedelta(hours=hours_to_kickoff),
+    m = Match(league="League One", season="2526", date=(base or utcnow()) + dt.timedelta(hours=hours_to_kickoff),
               home_team_id=home.id, away_team_id=away.id, status="SCHEDULED")
     db.add(m)
     db.commit()
@@ -58,11 +58,13 @@ def _pick(db, label="Saturday Acca", hours_to_kickoff=30):
 
 
 def test_posting_a_slip_emails_50_today_and_the_rest_on_later_days(db_session, outbox, members, admin):
-    pick = _pick(db_session)
+    # One fixed clock for the whole test: the match is built relative to it, not to the real time of day
+    # (built from the real time, the "game has started" check below flipped for runs after ~19:00 UTC).
+    now = utcnow().replace(hour=9, minute=0, second=0, microsecond=0)
+    pick = _pick(db_session, base=now)
     queued = slip_announcements.queue_slip(db_session, pick, admin.id, rng=random.Random(1))
     assert queued == 120  # not the opted-out member, not the suspended one, not the poster
 
-    now = utcnow().replace(hour=9)
     assert slip_announcements.send_due(db_session, now=now, pause=0) == (50, 0)
     assert slip_announcements.send_due(db_session, now=now + dt.timedelta(hours=3), pause=0) == (0, 0)  # same day
     assert slip_announcements.send_due(db_session, now=now + dt.timedelta(days=1), pause=0) == (50, 0)
