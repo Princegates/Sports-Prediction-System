@@ -2,8 +2,10 @@
 
 Building a slip -- AI Generation, Random, the slip assistant, the Refresh
 button -- is unlimited. What is limited is generating a booking code: each
-POST /api/betcodes/picks that produces a code uses one, however many betting
-sites it asks, and one that produces none is given back (``release``).
+POST /api/betcodes/picks that produces a code uses one (from AI Generation or
+the Markets page), however many betting sites it asks, and one that produces
+none is given back (``release``). Codes for a featured AI Pick, booked exactly
+as featured, use none.
 
 (The names here, the ``ai_generation_daily_limit`` setting key and the
 ``ai_generation_*`` columns date from when AI Generation runs were what was

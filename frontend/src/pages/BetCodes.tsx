@@ -27,11 +27,14 @@ import { MyCodesHistory } from "../components/MyCodesHistory";
 import { SavedSelections, SaveSelectionControl } from "../components/SavedSelections";
 import { ShareSelectionControl } from "../components/ShareSelection";
 import { SiteCodes } from "../components/SiteCodes";
+import { CodesLeftTag } from "../components/CodesLeftTag";
+import { OutOfCodesPanel } from "../components/OutOfCodesPanel";
+import { PickExplainer } from "../components/PickExplainer";
 import { SlipAssistantBox } from "../components/SlipAssistantBox";
 import { StickySlipBar } from "../components/StickySlipBar";
 import { LEAGUES, useLeague } from "../components/AppShell";
 import { useAuth } from "../lib/AuthContext";
-import { quotaLabel as formatQuota, codesLeftOf, useAIGenerationQuota } from "../lib/aiQuota";
+import { codesLeftOf, useAIGenerationQuota } from "../lib/aiQuota";
 import { useIsMobile } from "../lib/useIsMobile";
 import { takePendingSlip } from "../lib/pendingSlip";
 import type { AdminPick, BetCodePick, SlipAssistantResult, ExcludedLeg, MarketSummary, MatchSummary, PublicTeaserPick, SuggestCriteria, SuggestedLeg, SuggestedPicks } from "../types";
@@ -407,7 +410,6 @@ export function BetCodes() {
   // Building a slip is unlimited -- only generating a booking code (below the slip, in SiteCodes) uses up the
   // daily allowance -- so nothing on this page is disabled when the codes run out; the count is just shown.
   const codesLeft = codesLeftOf(quota);
-  const quotaLabel = formatQuota(quota);
 
   async function runPreview(
     fetchPreview: () => Promise<SuggestedPicks>,
@@ -730,16 +732,7 @@ export function BetCodes() {
       <div className="section-header">
         <h2>
           AI Generation
-          {quotaLabel && (
-            <span
-              className={`status-tag ${codesLeft === 0 ? "suspended" : codesLeft !== null && codesLeft <= 2 ? "pending" : "active"}`}
-              style={{ marginLeft: 10, verticalAlign: "middle", fontSize: 12 }}
-              role="status"
-              aria-live="polite"
-            >
-              {quotaLabel}
-            </span>
-          )}
+          <CodesLeftTag />
         </h2>
         <span className="meta">
           Built from the games we're surest about -- using{" "}
@@ -761,6 +754,14 @@ export function BetCodes() {
         under the slip to get a booking code -- that is the step with a daily limit. The site books the
         slip at its own odds. Or copy the selections and add them yourself.
       </p>
+
+      {codesLeft === 0 && !preview && (
+        // Out of booking codes: said up here too, not only under a slip, so nobody finds out at the Get-code
+        // button. Building slips is still open, and the panel says so.
+        <div className="card card-pad" style={{ marginBottom: 20 }}>
+          <OutOfCodesPanel />
+        </div>
+      )}
 
       <SlipAssistantBox busy={previewing} onResult={runFromAssistant} />
 
@@ -1186,6 +1187,7 @@ export function BetCodes() {
                             minute: "2-digit",
                           })}
                         </div>
+                        <PickExplainer matchId={leg.match_id} market={leg.market} selection={leg.selection} />
                       </td>
                       <td className="sub" data-label="Market">{marketLabel(leg.market)}</td>
                       <td data-label="Selection">

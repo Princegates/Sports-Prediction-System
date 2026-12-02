@@ -121,7 +121,8 @@ export function Terms() {
         <p>
           You can build and check as many slips as you like. What has a daily allowance is generating a
           booking code for a slip: each time you ask for one, it uses one booking code, however many betting
-          sites you ask in that request, and a request that gives you no code is not counted.
+          sites you ask in that request, and a request that gives you no code is not counted. This applies to
+          booking codes from AI Generation and the Markets page; codes for the featured AI Picks do not use it.
           You can sometimes buy extras: packs of extra booking codes, or a 24-hour pass with no limit. Extra
           codes stay on your account until you use them. Codes and passes belong to your account and cannot be
           transferred, sold or exchanged for money. We can change the daily allowance for future use.

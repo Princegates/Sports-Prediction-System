@@ -1057,3 +1057,12 @@ export interface SlipAssistantResult {
   };
   notes: string[];
 }
+
+/** The reason for one pick (POST /api/explain). ``source`` says whether the AI
+ * wrote it ("ai", checked against our numbers) or it was built from them. */
+export interface PickExplanation {
+  text: string;
+  source: "ai" | "built-in";
+  /** Superadmins only: why the AI wasn't used. */
+  admin_note?: string | null;
+}

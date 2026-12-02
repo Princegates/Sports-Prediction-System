@@ -55,7 +55,10 @@ export function quotaLabel(quota: AIGenerationQuota | null): string | null {
   const left = codesLeftOf(quota);
   if (left === null) return "Unlimited booking codes";
   if (quota.remaining_today === 0 && quota.credits > 0) return `${left} extra code${left === 1 ? "" : "s"} left`;
-  return `${left} booking code${left === 1 ? "" : "s"} left today` + (quota.credits > 0 ? ` (incl. ${quota.credits} extra)` : "");
+  // "7 of 10 booking codes left today" -- the daily allowance, plus any bought extras on top.
+  const of = quota.daily_limit !== null && quota.daily_limit !== undefined ? ` of ${quota.daily_limit}` : "";
+  const noun = quota.daily_limit === 1 ? "booking code" : "booking codes";
+  return `${quota.remaining_today}${of} ${noun} left today` + (quota.credits > 0 ? ` (+${quota.credits} extra)` : "");
 }
 
 export function useAIGenerationQuota(): AIGenerationQuota | null {

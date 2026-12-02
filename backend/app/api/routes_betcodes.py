@@ -59,7 +59,7 @@ from app.betcode.selection import (
     select_legs_featuring_every_market,
     select_random_legs,
 )
-from app.db.models import AuditLog, BookingSlip, Match, SavedSelection, SharedSelection, User
+from app.db.models import AdminPick, AuditLog, BookingSlip, Match, SavedSelection, SharedSelection, User
 from app.timeutil import utcnow
 from app.pick_settlement import frozen_booking_slip_legs, settle_booking_slip
 
@@ -280,6 +280,23 @@ def resolve(payload: ResolvePicksIn, db: Session = Depends(get_db)) -> Suggested
     )
 
 
+def _is_featured_pick_as_featured(db: Session, payload: PicksBookingIn) -> bool:
+    """Whether this booking is an AI Picks slip exactly as it was featured --
+    the one kind of code that doesn't use up the daily booking codes. The page
+    says which pick it is (``admin_pick_id``) but isn't trusted: the picks sent
+    must be that pick's own legs, no more and no fewer, or it is an ordinary
+    booking and counts."""
+
+    if payload.admin_pick_id is None:
+        return False
+    pick = db.get(AdminPick, payload.admin_pick_id)
+    if pick is None:
+        return False
+    featured = {(leg.get("match_id"), leg.get("market"), leg.get("selection")) for leg in (pick.legs or [])}
+    sent = {(p.match_id, p.market, p.selection) for p in payload.picks}
+    return bool(featured) and featured == sent
+
+
 @router.post("/picks", response_model=PicksBookingOut)
 def book_picks(
     payload: PicksBookingIn,
@@ -300,8 +317,10 @@ def book_picks(
 
     This is the limited step: each request that produces a code uses one of
     the member's daily booking-code generations (Settings -> Booking codes per
-    user per day; credits and a day pass extend it). Building and checking
-    slips is unlimited.
+    user per day; credits and a day pass extend it) -- from AI Generation or the
+    Markets page. Building and checking slips is unlimited, and so is booking a
+    featured AI Pick exactly as featured (``admin_pick_id``, see
+    _is_featured_pick_as_featured).
     """
 
     if not payload.sites:
@@ -316,14 +335,16 @@ def book_picks(
     # One booking request = one of the member's daily code generations, however many sites it asks. Taken
     # only now, after the picks check out (an invalid request costs nothing), and given back below when no
     # site produced a code -- a member is never charged for a code they didn't get.
-    taken = _reserve_booking_code(db, user)
+    free = _is_featured_pick_as_featured(db, payload)
+    taken = None if free else _reserve_booking_code(db, user)
     try:
         site_codes = betting_sites.codes_for_sites(payload.sites, legs)
     except Exception:
-        ai_generation_quota.release(db, user, taken)
+        if taken is not None:
+            ai_generation_quota.release(db, user, taken)
         raise
     ready = next((c for c in site_codes if c.status == "code_ready"), None)
-    if ready is None:
+    if ready is None and taken is not None:
         ai_generation_quota.release(db, user, taken)
     if ready is not None:
         status = "code_ready"

@@ -696,6 +696,27 @@ class Prediction(Base):
     model_breakdown: Mapped[dict] = mapped_column(JSON)
 
 
+class PickExplanation(Base):
+    """The AI's two-sentence reason for one pick, kept so it is written once
+    and read by everyone who opens it (app.match_explainer). Keyed by the
+    prediction it explains: a fresh prediction is a new row, so a reason is
+    never shown beside numbers it wasn't written for. Only AI-written texts are
+    stored -- the built-in fallback is cheap to rebuild and shouldn't stop the
+    AI being tried again."""
+
+    __tablename__ = "pick_explanations"
+    __table_args__ = (UniqueConstraint("prediction_id", "market", "selection", name="uq_pick_explanation"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id"), index=True)
+    prediction_id: Mapped[int] = mapped_column(ForeignKey("predictions.id"), index=True)
+    market: Mapped[str] = mapped_column(String(96))
+    selection: Mapped[str] = mapped_column(String(96))
+    text: Mapped[str] = mapped_column(Text)
+    provider: Mapped[str] = mapped_column(String(16), default="gemini")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class LivePrediction(Base):
     __tablename__ = "live_predictions"
 

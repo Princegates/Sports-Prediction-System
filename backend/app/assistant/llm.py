@@ -226,3 +226,22 @@ def ask_json(
     if text is None and errors is not None:
         errors.append(f"Gemini/LLM ({values['assistant_llm_model']}): {why}")
     return text
+
+
+def ask_text(
+    db: Session, system_prompt: str, user_content: str, *, max_tokens: int = 1200,
+    errors: list[str] | None = None,
+) -> str | None:
+    """One plain-text call on the same connection as ask_json (low temperature,
+    a thinking-model-sized token limit and at least 30 seconds), or ``None``
+    when the extension is off or the call failed -- the reason is appended to
+    ``errors`` when given."""
+
+    values = app_settings.all_values(db)
+    if not _values_configured(values):
+        return None
+    values = {**values, "assistant_llm_timeout": max(float(values["assistant_llm_timeout"] or 0), 30.0)}
+    text, why = _call(values, system_prompt, user_content, max_tokens=max_tokens, temperature=0.2)
+    if text is None and errors is not None:
+        errors.append(f"Gemini/LLM ({values['assistant_llm_model']}): {why}")
+    return text

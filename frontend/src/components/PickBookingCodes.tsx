@@ -2,7 +2,8 @@ import { bookPicks } from "../api";
 import { SiteCodes } from "./SiteCodes";
 import type { AdminPick } from "../types";
 
-/** Wraps SiteCodes with the premium gate booking-code generation needs on
+/** An AI Picks card's booking panel: free -- a code for a featured pick, booked
+ * as featured, doesn't use up the member's daily booking codes. Wraps SiteCodes with the premium gate booking-code generation needs on
  * top of pick visibility: a locked pick's own card already hides its legs,
  * so there's nothing to book here regardless of viewer. The one pick a
  * non-premium viewer *can* see still can't generate a code -- the backend's
@@ -25,11 +26,13 @@ export function PickBookingCodes({ pick, viewerHasPremium }: { pick: AdminPick; 
 
   return (
     <SiteCodes
+      free
       legs={pick.legs}
       book={(sites) =>
         bookPicks(
           pick.legs.map((l) => ({ match_id: l.match_id, market: l.market, selection: l.selection })),
           sites,
+          { admin_pick_id: pick.id },
         )
       }
     />

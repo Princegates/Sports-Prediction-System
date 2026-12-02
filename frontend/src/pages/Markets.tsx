@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
+import { CodesLeftTag } from "../components/CodesLeftTag";
 import { bookPicks, createAdminPick, fetchBranding, fetchMatchesForLeagues, fetchOutcomesForLeagues } from "../api";
 import { ConfidenceTag } from "../components/MostLikelyOutcome";
 import { CopyButton } from "../components/CopyButton";
@@ -653,7 +654,10 @@ export function Markets() {
   return (
     <div>
       <div className="section-header">
-        <h2>Betting markets</h2>
+        <h2>
+          Betting markets
+          <CodesLeftTag />
+        </h2>
         <span className="meta">A bookmaker-style coupon, priced by the model instead of a bookmaker.</span>
       </div>
 

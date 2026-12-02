@@ -152,8 +152,9 @@ REGISTRY: tuple[SettingSpec, ...] = (
                 default=8, minimum=1, maximum=15),
     SettingSpec("ai_generation_daily_limit", "int", "betcode", "Booking codes per user per day",
                 "How many booking codes a member can generate each day (one per Get-code request, however "
-                "many betting sites it asks; a request that produces no code isn't counted). Building and "
-                "checking slips is unlimited. The allowance renews in full at midnight (UTC, which is Ghana "
+                "many betting sites it asks; a request that produces no code isn't counted). It applies to codes "
+                "from AI Generation and the Markets page; codes for the featured AI Picks are free. Building "
+                "and checking slips is unlimited. The allowance renews in full at midnight (UTC, which is Ghana "
                 "time) -- superadmins are never limited. Bought extra codes are spent after it, and a day "
                 "pass lifts it for 24 hours. Set a different limit for one member under their row on the "
                 "Users page.",

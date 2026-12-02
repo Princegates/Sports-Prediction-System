@@ -1189,3 +1189,76 @@ def test_searching_has_only_a_generous_rate_limit_not_a_daily_one(auth_headers, 
              for _ in range(routes_betcodes.SEARCHES_PER_MINUTE + 1)]
     assert codes[:-1] == [200] * routes_betcodes.SEARCHES_PER_MINUTE
     assert codes[-1] == 429
+
+
+# --- AI Picks codes don't use the daily booking codes ---------------------------------------------
+
+
+def _featured_pick(db_session, match, legs=None):
+    from app.db.models import AdminPick
+
+    pick = AdminPick(
+        legs=legs or [{"match_id": match.id, "market": "Match Result", "selection": "Home Win"}],
+        label="Saturday Acca", priced=False, expires_at=match.date + dt.timedelta(days=2),
+    )
+    db_session.add(pick)
+    db_session.commit()
+    return pick
+
+
+def _book_featured(auth_headers, picks, admin_pick_id):
+    return client.post(
+        "/api/betcodes/picks",
+        json={"picks": picks, "sites": ["sportybet_gh"], "admin_pick_id": admin_pick_id},
+        headers=auth_headers,
+    )
+
+
+def _leg(match, market="Match Result", selection="Home Win"):
+    return {"match_id": match.id, "market": market, "selection": selection}
+
+
+def test_booking_a_featured_ai_pick_exactly_as_featured_is_free(db_session, auth_headers, upcoming_match, sites):
+    from app import app_settings
+
+    app_settings.set_values(db_session, {"ai_generation_daily_limit": 1})
+    sites(sportybet_gh=_FakeConnector("FREE01"))
+    pick = _featured_pick(db_session, upcoming_match)
+
+    for _ in range(3):
+        assert _book_featured(auth_headers, [_leg(upcoming_match)], pick.id).status_code == 200
+    assert _codes_used(db_session) == 0
+    # ...and the member still has their own code for the day
+    assert _book_one(auth_headers, upcoming_match).status_code == 200
+    assert _book_one(auth_headers, upcoming_match).status_code == 429
+
+
+def test_a_member_with_no_codes_left_can_still_book_an_ai_pick(db_session, auth_headers, upcoming_match, sites):
+    from app import app_settings
+
+    app_settings.set_values(db_session, {"ai_generation_daily_limit": 1})
+    sites(sportybet_gh=_FakeConnector("FREE01"))
+    pick = _featured_pick(db_session, upcoming_match)
+    assert _book_one(auth_headers, upcoming_match).status_code == 200
+    assert _book_one(auth_headers, upcoming_match).status_code == 429  # out of codes
+
+    assert _book_featured(auth_headers, [_leg(upcoming_match)], pick.id).status_code == 200
+
+
+def test_claiming_to_be_an_ai_pick_doesnt_waive_the_code_unless_the_picks_match(
+    db_session, auth_headers, upcoming_match, sites
+):
+    from app import app_settings
+
+    app_settings.set_values(db_session, {"ai_generation_daily_limit": 1})
+    sites(sportybet_gh=_FakeConnector("CODE01"))
+    pick = _featured_pick(db_session, upcoming_match)
+    other = _leg(upcoming_match, "Both Teams To Score", "Yes")
+
+    # A different bet under a real pick's id, an added leg, a missing leg and an unknown id all count as ordinary.
+    assert _book_featured(auth_headers, [other], pick.id).status_code == 200
+    assert _codes_used(db_session) == 1
+    assert _book_featured(auth_headers, [_leg(upcoming_match), other], pick.id).status_code == 429
+    assert _book_featured(auth_headers, [other], 999999).status_code == 429
+    assert _book_featured(auth_headers, [], pick.id).status_code == 422  # nothing to book is still invalid
+    assert _codes_used(db_session) == 1

@@ -20,6 +20,9 @@ const DEFAULT_SITE = "sportybet_gh";
 
 interface Props {
   legs: SiteCodeLeg[];
+  /** A code that doesn't use the daily booking codes (a featured AI Pick, booked
+   * as featured): no count is shown and running out of codes doesn't block it. */
+  free?: boolean;
   /** Asks the backend for a code on each of these sites. */
   book: (sites: string[]) => Promise<{ site_codes: SiteCode[]; warnings?: string[] }>;
 }
@@ -35,10 +38,10 @@ interface Props {
  * request that comes back with no code is not counted). Building the slip
  * itself is unlimited.
  */
-export function SiteCodes({ legs, book }: Props) {
+export function SiteCodes({ legs, book, free = false }: Props) {
   const quota = useAIGenerationQuota();
   const codesLeft = codesLeftOf(quota);
-  const outOfCodes = codesLeft === 0;
+  const outOfCodes = !free && codesLeft === 0;
   const [sites, setSites] = useState<BettingSite[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -91,7 +94,7 @@ export function SiteCodes({ legs, book }: Props) {
       setError(String(e instanceof Error ? e.message : e));
     } finally {
       setBusy(false);
-      void refreshAIGenerationQuota(); // a code was used (or given back): show the new count everywhere
+      if (!free) void refreshAIGenerationQuota(); // a code was used (or given back): show the new count everywhere
     }
   }
 
@@ -124,7 +127,12 @@ export function SiteCodes({ legs, book }: Props) {
       >
         {busy ? "Asking the sites…" : outOfCodes ? "No booking codes left today" : "Get booking code"}
       </button>
-      {quotaLabel(quota) && !outOfCodes && (
+      {free && (
+        <p className="setting-note" style={{ marginTop: 8, marginBottom: 0 }}>
+          Free: codes for AI Picks don't use your daily booking codes.
+        </p>
+      )}
+      {!free && quotaLabel(quota) && !outOfCodes && (
         <p className="setting-note" style={{ marginTop: 8, marginBottom: 0 }} role="status">
           {quotaLabel(quota)}. One code from any number of sites uses one.
         </p>

@@ -1,4 +1,5 @@
 import type {
+  PickExplanation,
   SlipAssistantResult,
   AdminPick,
   AdminPickTrackRecord,
@@ -966,6 +967,11 @@ export function suggestPicks(criteria: SuggestCriteria): Promise<SuggestedPicks>
   return post("/api/betcodes/suggest", criteria);
 }
 
+/** A plain-English reason for one pick, from our own numbers for the match. */
+export function explainPick(matchId: number, market: string, selection: string): Promise<PickExplanation> {
+  return post("/api/explain", { match_id: matchId, market, selection }, 60_000);
+}
+
 /** Whether an admin has set up an AI provider for the "describe your slip"
  * box -- when false the box is hidden and the form works as before. */
 export function fetchSlipAssistantAvailable(): Promise<{ available: boolean }> {
@@ -1009,9 +1015,15 @@ export function fetchBettingSites(): Promise<BettingSite[]> {
 const BOOK_PICKS_TIMEOUT_MS = 120_000;
 
 /** Books the games and outcomes a member picked, as picked, on each chosen
- * site. No price needed -- each site prices its own slip. */
-export function bookPicks(picks: BetCodePick[], sites: string[]): Promise<PicksBooking> {
-  return post("/api/betcodes/picks", { picks, sites }, BOOK_PICKS_TIMEOUT_MS);
+ * site. No price needed -- each site prices its own slip. Each request uses
+ * one of the member's daily booking codes, except a featured AI Pick booked
+ * exactly as featured (``admin_pick_id``; the server checks the legs match). */
+export function bookPicks(
+  picks: BetCodePick[],
+  sites: string[],
+  options: { admin_pick_id?: number } = {},
+): Promise<PicksBooking> {
+  return post("/api/betcodes/picks", { picks, sites, ...options }, BOOK_PICKS_TIMEOUT_MS);
 }
 
 export function fetchOutcomes(params: {

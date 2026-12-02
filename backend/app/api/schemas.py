@@ -1097,6 +1097,20 @@ class SuggestCriteriaIn(BaseModel):
     style: Literal["accumulator"] | None = None
 
 
+class ExplainPickIn(BaseModel):
+    match_id: int
+    market: str = Field(min_length=1, max_length=96)
+    selection: str = Field(min_length=1, max_length=96)
+
+
+class ExplainPickOut(BaseModel):
+    text: str
+    # "ai": written by the AI from our own numbers and checked against them; "built-in": a plain sentence
+    # made from the same numbers (the AI is off, over its allowance, or its text failed the check).
+    source: Literal["ai", "built-in"]
+    admin_note: str | None = None
+
+
 class SlipRequestIn(BaseModel):
     """What a member typed into AI Generation's "describe your slip" box."""
 
@@ -1230,6 +1244,10 @@ class PicksBookingIn(BaseModel):
 
     picks: list[BetCodePickIn]
     sites: list[str]
+    # Set only by the AI Picks page, which books a featured pick exactly as featured. A code for such a pick
+    # doesn't use up the member's daily booking codes -- but only when these picks really are that pick's legs
+    # (checked server-side; anything else is an ordinary, counted booking).
+    admin_pick_id: int | None = None
 
 
 class PickedLegOut(BaseModel):
