@@ -1112,3 +1112,16 @@ def test_public_branding_says_whether_members_can_pay_online(db_session, configu
 
     app_settings.set_values(db_session, {"hubtel_enabled": False})
     assert client.get("/api/public/branding").json()["online_payments"] is False
+
+
+def test_extra_booking_codes_are_sold_at_the_same_prices_as_the_old_ai_packs(db_session, auth_headers, configured):
+    """The switch from AI Generation runs to booking codes kept every product key and price setting, so what an
+    admin had set (and the defaults) is what is charged now -- only the words changed."""
+
+    offered = {p["key"]: p for p in client.get("/api/payments/options", headers=auth_headers).json()["ai_products"]}
+    assert {k: offered[k]["amount"] for k in ("ai_pack_3", "ai_pack_6", "ai_pack_10", "ai_unlimited_day")} == {
+        "ai_pack_3": 10.0, "ai_pack_6": 15.0, "ai_pack_10": 20.0, "ai_unlimited_day": 50.0,
+    }
+    assert [offered[k]["label"] for k in ("ai_pack_3", "ai_pack_6", "ai_pack_10", "ai_unlimited_day")] == [
+        "3 extra booking codes", "6 extra booking codes", "10 extra booking codes", "Unlimited booking codes for 24 hours",
+    ]
