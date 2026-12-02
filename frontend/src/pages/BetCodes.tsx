@@ -17,7 +17,6 @@ import {
   suggestRandomPicks,
   updateAdminPick,
 } from "../api";
-import { OutOfRunsPanel } from "../components/OutOfRunsPanel";
 import { CopyButton } from "../components/CopyButton";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
@@ -32,7 +31,7 @@ import { SlipAssistantBox } from "../components/SlipAssistantBox";
 import { StickySlipBar } from "../components/StickySlipBar";
 import { LEAGUES, useLeague } from "../components/AppShell";
 import { useAuth } from "../lib/AuthContext";
-import { quotaLabel as formatQuota, refreshAIGenerationQuota, runsLeftOf, useAIGenerationQuota } from "../lib/aiQuota";
+import { quotaLabel as formatQuota, codesLeftOf, useAIGenerationQuota } from "../lib/aiQuota";
 import { useIsMobile } from "../lib/useIsMobile";
 import { takePendingSlip } from "../lib/pendingSlip";
 import type { AdminPick, BetCodePick, SlipAssistantResult, ExcludedLeg, MarketSummary, MatchSummary, PublicTeaserPick, SuggestCriteria, SuggestedLeg, SuggestedPicks } from "../types";
@@ -405,13 +404,10 @@ export function BetCodes() {
   // excludedLegs over from just this result), false for a Refresh
   // (adds this result's legs on top of whatever was already excluded,
   // so the next Refresh keeps exploring forward instead of circling back).
-  const runsLeft = runsLeftOf(quota);
+  // Building a slip is unlimited -- only generating a booking code (below the slip, in SiteCodes) uses up the
+  // daily allowance -- so nothing on this page is disabled when the codes run out; the count is just shown.
+  const codesLeft = codesLeftOf(quota);
   const quotaLabel = formatQuota(quota);
-  const outOfRuns = runsLeft === 0;
-
-  function refreshQuota() {
-    void refreshAIGenerationQuota();
-  }
 
   async function runPreview(
     fetchPreview: () => Promise<SuggestedPicks>,
@@ -439,7 +435,6 @@ export function BetCodes() {
       setPreviewError(String(e instanceof Error ? e.message : e));
     } finally {
       setPreviewing(false);
-      refreshQuota();
     }
   }
 
@@ -737,7 +732,7 @@ export function BetCodes() {
           AI Generation
           {quotaLabel && (
             <span
-              className={`status-tag ${runsLeft === 0 ? "suspended" : runsLeft !== null && runsLeft <= 2 ? "pending" : "active"}`}
+              className={`status-tag ${codesLeft === 0 ? "suspended" : codesLeft !== null && codesLeft <= 2 ? "pending" : "active"}`}
               style={{ marginLeft: 10, verticalAlign: "middle", fontSize: 12 }}
               role="status"
               aria-live="polite"
@@ -762,17 +757,12 @@ export function BetCodes() {
       <p className="setting-note" style={{ marginBottom: 16 }}>
         Every game here is chosen by how likely our model thinks it is to win, not by a bookmaker's price.
         Adding games multiplies the risk: three games that are each 70% likely have only about a 34% chance
-        of all three winning. Nothing here is priced. Pick a betting site under the slip and it books the
-        slip at its own odds, or copy the selections and add them yourself.
+        of all three winning. Build as many slips as you like. Nothing here is priced. Pick a betting site
+        under the slip to get a booking code -- that is the step with a daily limit. The site books the
+        slip at its own odds. Or copy the selections and add them yourself.
       </p>
 
-      {outOfRuns && (
-        <div className="card card-pad" style={{ marginBottom: 20 }}>
-          <OutOfRunsPanel />
-        </div>
-      )}
-
-      <SlipAssistantBox busy={previewing || outOfRuns} onResult={runFromAssistant} />
+      <SlipAssistantBox busy={previewing} onResult={runFromAssistant} />
 
       <div className="card card-pad" style={{ marginBottom: 20 }}>
         <div className="meta" style={{ marginBottom: 10 }}>
@@ -787,7 +777,7 @@ export function BetCodes() {
                 type="button"
                 className={`risk-preset-card ${risk}${activeRisk === risk ? " active" : ""}`}
                 onClick={() => runPreset(risk)}
-                disabled={previewing || outOfRuns}
+                disabled={previewing}
               >
                 <span className="risk-preset-label">{p.label}</span>
                 <span className="risk-preset-description">{p.description}</span>
@@ -798,7 +788,7 @@ export function BetCodes() {
             type="button"
             className="risk-preset-card random"
             onClick={() => runRandomSlip()}
-            disabled={previewing || outOfRuns}
+            disabled={previewing}
           >
             <span className="risk-preset-label">Random slip</span>
             <span className="risk-preset-description">10-20 games picked at random, not ranked by how likely they are</span>
@@ -1070,14 +1060,8 @@ export function BetCodes() {
               Next →
             </button>
           ) : (
-            <button className="btn" onClick={() => handlePreview()} disabled={previewing || outOfRuns}>
-              {previewing
-                ? "Finding selections…"
-                : outOfRuns
-                  ? "No runs left today"
-                  : runsLeft !== null
-                    ? `Generate selections (${runsLeft} left)`
-                    : "Generate selections"}
+            <button className="btn" onClick={() => handlePreview()} disabled={previewing}>
+              {previewing ? "Finding selections…" : "Generate selections"}
             </button>
           )}
         </div>
@@ -1086,7 +1070,6 @@ export function BetCodes() {
             Takes 5 to 10 seconds to load.
           </p>
         )}
-        {outOfRuns && (!isMobile || step === WIZARD_STEPS.length - 1) && <OutOfRunsPanel />}
         {previewError && errorPlace === "form" && (
           <div ref={errorRef} style={{ marginTop: 12 }}>
             <ErrorState message={previewError} />

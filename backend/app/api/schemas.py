@@ -538,7 +538,7 @@ class AIGenerationQuotaOut(BaseModel):
     remaining_today: int | None
     credits: int
     unlimited_until: dt.datetime | None = None
-    # When the next run frees up, once the daily allowance is used up.
+    # When the next booking code frees up, once the daily allowance is used up.
     next_free_at: dt.datetime | None = None
 
 
@@ -565,7 +565,7 @@ class AdminPaymentOut(BaseModel):
     status: str
     created_at: dt.datetime
     completed_at: dt.datetime | None = None
-    # What was bought, in words ("Access, 5 days", "3 extra AI Generation runs").
+    # What was bought, in words ("Access, 5 days", "3 extra booking codes").
     product: str = "access"
     product_label: str = ""
     # When we last asked Hubtel about it, and the raw answer -- so an admin

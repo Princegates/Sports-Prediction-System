@@ -226,3 +226,53 @@ def test_ensure_schema_adds_the_payment_and_ai_extras_columns_to_an_older_databa
     with old.begin() as conn:
         assert conn.execute(text("SELECT ai_generation_credits FROM users")).scalar() == 0
         assert conn.execute(text("SELECT product FROM payments")).scalar() == "access"
+
+
+def _old_limit_database():
+    from sqlalchemy import create_engine, text
+
+    old = create_engine("sqlite://")
+    with old.begin() as conn:
+        conn.execute(text("CREATE TABLE app_settings (key VARCHAR(100) PRIMARY KEY, value TEXT, updated_at TIMESTAMP)"))
+        conn.execute(text("INSERT INTO app_settings (key, value) VALUES ('ai_generation_daily_limit', '50')"))
+        conn.execute(text("INSERT INTO app_settings (key, value) VALUES ('betcode_max_legs', '6')"))
+        conn.execute(text("CREATE TABLE ai_generation_log (id INTEGER PRIMARY KEY, user_id INTEGER, created_at TIMESTAMP)"))
+        conn.execute(text("INSERT INTO ai_generation_log (id, user_id, created_at) VALUES (1, 1, '2026-12-02 08:00:00')"))
+    return old
+
+
+def test_switching_to_booking_codes_resets_the_old_run_limit_and_usage_once():
+    from sqlalchemy import text
+
+    old = _old_limit_database()
+    migrate._reset_limit_for_booking_codes(old)
+
+    with old.begin() as conn:
+        values = dict(conn.execute(text("SELECT key, value FROM app_settings")).all())
+        assert values["ai_generation_daily_limit"] == "10"
+        assert values["betcode_max_legs"] == "6"  # nothing else is touched
+        assert conn.execute(text("SELECT COUNT(*) FROM ai_generation_log")).scalar() == 0  # old runs aren't codes
+
+
+def test_the_booking_code_reset_never_runs_twice(db_session):
+    """After an admin sets their own limit (or a member books a code), the next deploy must leave both alone."""
+
+    from sqlalchemy import text
+
+    old = _old_limit_database()
+    migrate._reset_limit_for_booking_codes(old)
+    with old.begin() as conn:
+        conn.execute(text("UPDATE app_settings SET value = '25' WHERE key = 'ai_generation_daily_limit'"))
+        conn.execute(text("INSERT INTO ai_generation_log (id, user_id, created_at) VALUES (2, 1, '2026-12-02 09:00:00')"))
+
+    migrate._reset_limit_for_booking_codes(old)
+
+    with old.begin() as conn:
+        assert conn.execute(text("SELECT value FROM app_settings WHERE key = 'ai_generation_daily_limit'")).scalar() == "25"
+        assert conn.execute(text("SELECT COUNT(*) FROM ai_generation_log")).scalar() == 1
+
+
+def test_the_booking_code_reset_is_a_noop_before_the_tables_exist():
+    from sqlalchemy import create_engine
+
+    migrate._reset_limit_for_booking_codes(create_engine("sqlite://"))  # must not raise

@@ -57,8 +57,7 @@ from app.assistant import nlu, retrieval
 from app.assistant.responder import Answer, PickRef, Source
 from app.assistant.understanding import understand
 from app.betcode.selection import select_legs_by_confidence
-from app import ai_generation_quota
-from app.db.models import AssistantUsage, ChatMessage, Match, Team, User
+from app.db.models import AssistantUsage, ChatMessage, Match, Team
 from app.outcomes.registry import outcomes_from_prediction
 from app.timeutil import utcnow
 
@@ -414,21 +413,12 @@ def _t_build_slip(args: dict, trace: Trace) -> Any:
         raise ToolError("date_to needs date_from")
     markets = tuple(str(m) for m in (args.get("markets") or []))
     league = _league(trace, str(args["league"])) if args.get("league") else None
-    # The same engine as the AI Generation page, so it costs a run the same
-    # way -- otherwise asking Guda would be a free way around the daily limit.
-    user = trace.db.get(User, trace.user_id) if trace.user_id is not None else None
-    taken = ai_generation_quota.reserve(trace.db, user) if user is not None else None
-    if taken is None:
-        raise ToolError("The member has no AI Generation runs left today, so no slip can be built. Tell them so, "
-                        "and that runs come back on a rolling 24 hours or can be bought on the Access page.")
-    try:
-        pick = select_legs_by_confidence(
-            trace.db, min_probability=floor, max_legs=legs, markets=markets, league=league, days_ahead=7,
-            date_from=start, date_to=end,
-        )
-    except Exception:
-        ai_generation_quota.release(trace.db, user, taken)
-        raise
+    # Building a slip is unlimited, here as on the AI Generation page: only generating a booking code counts
+    # against the daily limit.
+    pick = select_legs_by_confidence(
+        trace.db, min_probability=floor, max_legs=legs, markets=markets, league=league, days_ahead=7,
+        date_from=start, date_to=end,
+    )
     trace.used_slip_builder = True
     rows = []
     for leg in pick.legs:

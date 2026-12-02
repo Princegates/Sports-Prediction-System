@@ -77,8 +77,7 @@ def _reset_module_state():
 
 @pytest.fixture(autouse=True)
 def _member_one(db_session):
-    """The member most tests ask as (user_id=1): building a slip costs them
-    an AI Generation run, so they have to exist."""
+    """The member most tests ask as (user_id=1): the usage rows point at a real user, so they have to exist."""
     from app.db.models import User
 
     if db_session.get(User, 1) is None:
@@ -393,7 +392,7 @@ def test_a_run_that_fails_still_counts(db_session, claude):
     assert not agent.within_limits(db_session, 1)
 
 
-def test_building_a_slip_in_chat_costs_an_ai_generation_run(db_session, claude, fixture_data):
+def test_building_a_slip_in_chat_is_unlimited_and_costs_no_booking_code(db_session, claude, fixture_data):
     from app import ai_generation_quota
     from app.db.models import User
 
@@ -403,15 +402,12 @@ def test_building_a_slip_in_chat_costs_an_ai_generation_run(db_session, claude, 
     app_settings.set_values(db_session, {"ai_generation_daily_limit": 1})
     claude(
         reply(tool("build_slip", legs=3, min_probability_pct=60), stop="tool_use"), reply(text("Here.")),
-        reply(tool("build_slip", legs=3, min_probability_pct=60), stop="tool_use"), reply(text("None left.")),
+        reply(tool("build_slip", legs=3, min_probability_pct=60), stop="tool_use"), reply(text("Again.")),
     )
 
-    first = run(db_session, "build me a slip", user_id=user.id)
-    assert first.picks
-    assert ai_generation_quota.quota_remaining(db_session, user) == 0
-
-    second = run(db_session, "another one", user_id=user.id)
-    assert second.picks == []
+    assert run(db_session, "build me a slip", user_id=user.id).picks
+    assert run(db_session, "another one", user_id=user.id).picks  # still works: only booking a code is limited
+    assert ai_generation_quota.quota_remaining(db_session, user) == 1
 
 
 # --- what is sent to the API ----------------------------------------------------------------------------

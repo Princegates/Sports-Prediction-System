@@ -7,8 +7,8 @@ interface Props {
   onRetry?: () => void;
 }
 
-/** Errors that tell the user to "Contact a Super Admin" (e.g. the daily AI
- * Generation quota) get a one-tap WhatsApp button to the admin. */
+/** Errors that tell the user to "Contact a Super Admin" (e.g. the daily booking
+   * code limit) get a one-tap WhatsApp button to the admin. */
 const NEEDS_ADMIN = /contact a super admin/i;
 
 export function ErrorState({ message, onRetry }: Props) {
@@ -32,7 +32,7 @@ export function ErrorState({ message, onRetry }: Props) {
         <a
           className="btn"
           style={{ marginTop: 16, display: "inline-block" }}
-          href={whatsappLink(whatsapp, "Hi, I've reached my daily AI Generation limit on Socca Intelligence and need a higher limit.")}
+          href={whatsappLink(whatsapp, "Hi, I've reached my daily booking code limit on Socca Intelligence and need a higher limit.")}
           target="_blank"
           rel="noreferrer noopener"
         >

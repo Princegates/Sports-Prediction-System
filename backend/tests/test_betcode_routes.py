@@ -431,67 +431,6 @@ def test_suggest_with_no_qualifying_match_explains_why(auth_headers, db_session)
     assert "clears" in body["warnings"][0].lower()
 
 
-# --- AI Generation daily quota ---------------------------------------------
-
-
-def test_suggest_is_blocked_once_the_daily_quota_is_used_up(db_session, auth_headers, upcoming_match):
-    from app import app_settings
-
-    app_settings.set_values(db_session, {"ai_generation_daily_limit": 1})
-
-    first = client.post("/api/betcodes/suggest", json={"min_probability": 0.5}, headers=auth_headers)
-    assert first.status_code == 200, first.text
-
-    second = client.post("/api/betcodes/suggest", json={"min_probability": 0.5}, headers=auth_headers)
-    assert second.status_code == 429
-    assert "today" in second.json()["detail"].lower()
-
-
-def test_suggest_random_is_blocked_once_the_daily_quota_is_used_up(db_session, auth_headers, many_matches):
-    from app import app_settings
-
-    app_settings.set_values(db_session, {"ai_generation_daily_limit": 1})
-
-    first = client.post("/api/betcodes/suggest-random", json={}, headers=auth_headers)
-    assert first.status_code == 200, first.text
-
-    second = client.post("/api/betcodes/suggest-random", json={}, headers=auth_headers)
-    assert second.status_code == 429
-
-
-def test_refresh_counts_against_the_same_quota_as_a_fresh_search(db_session, auth_headers, upcoming_match):
-    """The Refresh button is just /suggest again with exclude_match_ids set
-    -- it must not get its own, separate budget."""
-
-    from app import app_settings
-
-    app_settings.set_values(db_session, {"ai_generation_daily_limit": 1})
-
-    first = client.post("/api/betcodes/suggest", json={"min_probability": 0.5}, headers=auth_headers)
-    assert first.status_code == 200, first.text
-
-    refreshed = client.post(
-        "/api/betcodes/suggest",
-        json={"min_probability": 0.5, "exclude_match_ids": [upcoming_match.id]},
-        headers=auth_headers,
-    )
-    assert refreshed.status_code == 429
-
-
-def test_a_per_user_override_lifts_the_global_quota(db_session, auth_headers, upcoming_match):
-    from app import app_settings
-    from app.db.models import User
-
-    app_settings.set_values(db_session, {"ai_generation_daily_limit": 1})
-    user = db_session.query(User).filter(User.email == "test-user@example.com").one()
-    user.daily_ai_generation_limit_override = 5
-    db_session.commit()
-
-    for _ in range(3):
-        response = client.post("/api/betcodes/suggest", json={"min_probability": 0.5}, headers=auth_headers)
-        assert response.status_code == 200, response.text
-
-
 # --- /suggest-random ------------------------------------------------------------
 
 
@@ -1096,3 +1035,157 @@ def test_the_accumulator_style_only_uses_the_markets_chosen(auth_headers, varied
     )
     assert response.status_code == 200, response.text
     assert {leg["market"] for leg in response.json()["legs"]} <= set(chosen)
+
+
+# --- the daily booking-code limit ---------------------------------------------
+#
+# Building a slip is unlimited; generating a booking code (POST /picks) is what
+# the daily limit counts.
+
+
+def _book_one(auth_headers, match, sites_=("sportybet_gh",), selection="Home Win"):
+    return client.post(
+        "/api/betcodes/picks",
+        json={"picks": [{"match_id": match.id, "market": "Match Result", "selection": selection}],
+              "sites": list(sites_)},
+        headers=auth_headers,
+    )
+
+
+def _codes_used(db_session):
+    from app.db.models import AIGenerationLog
+
+    return db_session.query(AIGenerationLog).count()
+
+
+def test_building_slips_is_unlimited_whatever_the_code_limit(db_session, auth_headers, many_matches):
+    from app import app_settings
+
+    app_settings.set_values(db_session, {"ai_generation_daily_limit": 1})
+    for _ in range(4):
+        assert client.post("/api/betcodes/suggest", json={"min_probability": 0.5}, headers=auth_headers).status_code == 200
+    for _ in range(3):
+        assert client.post("/api/betcodes/suggest-random", json={}, headers=auth_headers).status_code == 200
+    picks = [{"match_id": many_matches[0].id, "market": "Match Result", "selection": "Home Win"}]
+    assert client.post("/api/betcodes/resolve", json={"picks": picks}, headers=auth_headers).status_code == 200
+    assert _codes_used(db_session) == 0
+
+
+def test_booking_is_blocked_once_the_daily_codes_are_used_up(db_session, auth_headers, upcoming_match, sites):
+    from app import app_settings
+
+    app_settings.set_values(db_session, {"ai_generation_daily_limit": 2})
+    connector = _RecordingConnector("CODE01")
+    sites(sportybet_gh=connector)
+
+    assert _book_one(auth_headers, upcoming_match).status_code == 200
+    assert _book_one(auth_headers, upcoming_match).status_code == 200
+    third = _book_one(auth_headers, upcoming_match)
+
+    assert third.status_code == 429
+    detail = third.json()["detail"].lower()
+    assert "booking code" in detail and "today" in detail and "unlimited" in detail
+    assert len(connector.booked) == 2  # the site is never asked once the limit is reached
+
+
+def test_one_request_is_one_code_however_many_sites_it_asks(db_session, auth_headers, upcoming_match, sites):
+    from app import app_settings
+
+    app_settings.set_values(db_session, {"ai_generation_daily_limit": 1})
+    sites(sportybet_gh=_FakeConnector("A1"), betway_gh=_FakeConnector("B1"))
+
+    response = _book_one(auth_headers, upcoming_match, sites_=("sportybet_gh", "betway_gh"))
+    assert response.status_code == 200 and len(response.json()["site_codes"]) == 2
+    assert _codes_used(db_session) == 1
+    assert _book_one(auth_headers, upcoming_match, sites_=("sportybet_gh",)).status_code == 429
+
+
+def test_a_booking_that_produces_no_code_is_not_counted(db_session, auth_headers, upcoming_match, sites):
+    from app import app_settings
+
+    app_settings.set_values(db_session, {"ai_generation_daily_limit": 1})
+    sites(sportybet_gh=_FakeConnector(error="the site is down"))
+    failed = _book_one(auth_headers, upcoming_match)
+    assert failed.status_code == 200 and failed.json()["site_codes"][0]["code"] is None
+    assert _codes_used(db_session) == 0
+
+    sites(sportybet_gh=_FakeConnector("GOOD01"))
+    assert _book_one(auth_headers, upcoming_match).json()["site_codes"][0]["code"] == "GOOD01"
+    assert _codes_used(db_session) == 1
+
+
+def test_an_invalid_booking_costs_nothing(db_session, auth_headers, upcoming_match, sites):
+    from app import app_settings
+
+    app_settings.set_values(db_session, {"ai_generation_daily_limit": 1})
+    sites(sportybet_gh=_FakeConnector("GOOD01"))
+
+    assert _book_one(auth_headers, upcoming_match, selection="Nonsense").status_code == 422
+    assert client.post("/api/betcodes/picks", json={"picks": [], "sites": ["sportybet_gh"]},
+                       headers=auth_headers).status_code == 422
+    assert _codes_used(db_session) == 0
+    assert _book_one(auth_headers, upcoming_match).status_code == 200
+
+
+def test_a_crashing_site_connection_gives_the_code_back(db_session, auth_headers, upcoming_match, monkeypatch):
+    from app import app_settings
+    from app.betcode import sites as betting_sites
+
+    app_settings.set_values(db_session, {"ai_generation_daily_limit": 1})
+
+    def boom(*a, **k):
+        raise RuntimeError("connector blew up")
+
+    monkeypatch.setattr(betting_sites, "codes_for_sites", boom)
+    with pytest.raises(RuntimeError):
+        _book_one(auth_headers, upcoming_match)
+    assert _codes_used(db_session) == 0
+
+
+def test_a_per_user_override_lifts_the_global_code_limit(db_session, auth_headers, upcoming_match, sites):
+    from app import app_settings
+    from app.db.models import User
+
+    app_settings.set_values(db_session, {"ai_generation_daily_limit": 1})
+    user = db_session.query(User).filter(User.email == "test-user@example.com").one()
+    user.daily_ai_generation_limit_override = 3
+    db_session.commit()
+    sites(sportybet_gh=_FakeConnector("GOOD01"))
+
+    for _ in range(3):
+        assert _book_one(auth_headers, upcoming_match).status_code == 200
+    assert _book_one(auth_headers, upcoming_match).status_code == 429
+
+
+def test_bought_credits_pay_for_codes_past_the_daily_allowance(db_session, auth_headers, upcoming_match, sites):
+    from app import app_settings
+    from app.db.models import User
+
+    app_settings.set_values(db_session, {"ai_generation_daily_limit": 1})
+    user = db_session.query(User).filter(User.email == "test-user@example.com").one()
+    user.ai_generation_credits = 1
+    db_session.commit()
+    sites(sportybet_gh=_FakeConnector("GOOD01"))
+
+    assert _book_one(auth_headers, upcoming_match).status_code == 200  # the daily one
+    assert _book_one(auth_headers, upcoming_match).status_code == 200  # the credit
+    assert _book_one(auth_headers, upcoming_match).status_code == 429
+    db_session.refresh(user)
+    assert user.ai_generation_credits == 0
+
+
+def test_the_quota_endpoint_reports_codes_left_today(db_session, auth_headers, upcoming_match, sites):
+    sites(sportybet_gh=_FakeConnector("GOOD01"))
+    before = client.get("/api/betcodes/quota", headers=auth_headers).json()
+    assert before["daily_limit"] == 10 and before["remaining_today"] == 10
+    _book_one(auth_headers, upcoming_match)
+    assert client.get("/api/betcodes/quota", headers=auth_headers).json()["remaining_today"] == 9
+
+
+def test_searching_has_only_a_generous_rate_limit_not_a_daily_one(auth_headers, upcoming_match):
+    from app.api import routes_betcodes
+
+    codes = [client.post("/api/betcodes/suggest", json={"min_probability": 0.5}, headers=auth_headers).status_code
+             for _ in range(routes_betcodes.SEARCHES_PER_MINUTE + 1)]
+    assert codes[:-1] == [200] * routes_betcodes.SEARCHES_PER_MINUTE
+    assert codes[-1] == 429

@@ -103,12 +103,17 @@ def _ai_picks_leagues(requested: tuple[str, ...]) -> tuple[str, ...]:
     return requested or AI_PICKS_LEAGUES
 
 
-def _reserve_ai_generation_run(db: Session, user: User) -> str | int:
-    """Shared by /suggest and /suggest-random -- the Refresh button on AI
-    Generation hits /suggest again with exclude_match_ids set, so it must
-    count the same way a fresh search does. The run is taken before the
-    engine runs (see ai_generation_quota.reserve), so requests sent together
-    can't all slip past a check made before any of them was counted."""
+# Building a slip (/suggest, /suggest-random, /resolve) is unlimited; what is limited is generating a
+# booking code (POST /picks) -- a few a day. This only stops a script from hammering the search.
+SEARCHES_PER_MINUTE = 40
+
+
+def _reserve_booking_code(db: Session, user: User) -> str | int:
+    """Takes one of the member's daily booking-code generations before a
+    betting site is asked for a code (see ai_generation_quota.reserve), so
+    requests sent together can't all slip past a check made before any of
+    them was counted. The caller gives it back (ai_generation_quota.release)
+    if no code comes out."""
 
     taken = ai_generation_quota.reserve(db, user)
     if taken is None:
@@ -116,8 +121,9 @@ def _reserve_ai_generation_run(db: Session, user: User) -> str | int:
         raise HTTPException(
             status_code=429,
             detail=(
-                f"You've used your {limit} AI Generation run{'s' if limit != 1 else ''} for today -- "
-                "it resets on a rolling 24-hour basis. Buy extra runs on the Access page, or contact a Super Admin."
+                f"You've used your {limit} booking code{'s' if limit != 1 else ''} for today. "
+                "Building and checking slips is still unlimited -- your codes renew in full at midnight. "
+                "Buy extra codes on the Access page, or contact a Super Admin."
             ),
         )
     return taken
@@ -127,8 +133,8 @@ def _reserve_ai_generation_run(db: Session, user: User) -> str | int:
 def ai_generation_quota_status(
     user: User = Depends(require_active_access), db: Session = Depends(get_db)
 ) -> AIGenerationQuotaOut:
-    """What the member has left today, for the AI Generation page to show --
-    and to know when to offer the extras on sale."""
+    """How many booking codes the member has left today, for the pages that
+    book codes to show -- and to know when to offer the extras on sale."""
 
     return AIGenerationQuotaOut(
         daily_limit=ai_generation_quota.daily_limit(db, user),
@@ -143,36 +149,32 @@ def ai_generation_quota_status(
 def suggest(
     payload: SuggestCriteriaIn, db: Session = Depends(get_db), user: User = Depends(require_active_access)
 ) -> SuggestedPicksOut:
-    taken = _reserve_ai_generation_run(db, user)
-    try:
-        common = dict(
-            min_probability=payload.min_probability if payload.min_probability is not None else 0.65,
-            max_legs=payload.max_legs if payload.max_legs is not None else 8,
-            leagues=_ai_picks_leagues(tuple(payload.leagues)),
-            days_ahead=payload.days_ahead,
-            date_from=payload.date_from,
-            date_to=payload.date_to,
-            exclude_match_ids=frozenset(payload.exclude_match_ids),
-            exclude_legs=frozenset((leg.match_id, leg.market) for leg in payload.exclude_legs),
-            user_salt=user.id,
+    enforce_key(f"betcodes-search:{user.id}", SEARCHES_PER_MINUTE, 60.0)
+    common = dict(
+        min_probability=payload.min_probability if payload.min_probability is not None else 0.65,
+        max_legs=payload.max_legs if payload.max_legs is not None else 8,
+        leagues=_ai_picks_leagues(tuple(payload.leagues)),
+        days_ahead=payload.days_ahead,
+        date_from=payload.date_from,
+        date_to=payload.date_to,
+        exclude_match_ids=frozenset(payload.exclude_match_ids),
+        exclude_legs=frozenset((leg.match_id, leg.market) for leg in payload.exclude_legs),
+        user_salt=user.id,
+    )
+    if payload.style == "accumulator":
+        accumulator = {k: v for k, v in common.items() if k != "min_probability"}
+        pick: ConfidencePick = select_legs_accumulator(
+            db, markets=tuple(payload.markets) or ACCUMULATOR_MARKETS,
+            **({"min_probability": payload.min_probability} if payload.min_probability is not None else {}),
+            **accumulator,
         )
-        if payload.style == "accumulator":
-            accumulator = {k: v for k, v in common.items() if k != "min_probability"}
-            pick: ConfidencePick = select_legs_accumulator(
-                db, markets=tuple(payload.markets) or ACCUMULATOR_MARKETS,
-                **({"min_probability": payload.min_probability} if payload.min_probability is not None else {}),
-                **accumulator,
-            )
-        elif payload.markets:
-            engine = select_legs_featuring_every_market if payload.feature_all_markets else select_legs_by_confidence
-            pick = engine(db, markets=tuple(payload.markets), **common)
-        else:
-            # No market chosen: the whole catalog, every leg a different
-            # market, sure bets left out (see selection.SURE_BET_CEILING).
-            pick = select_legs_by_confidence(db, markets=(), whole_catalog=True, **common)
-    except Exception:
-        ai_generation_quota.release(db, user, taken)
-        raise
+    elif payload.markets:
+        engine = select_legs_featuring_every_market if payload.feature_all_markets else select_legs_by_confidence
+        pick = engine(db, markets=tuple(payload.markets), **common)
+    else:
+        # No market chosen: the whole catalog, every leg a different
+        # market, sure bets left out (see selection.SURE_BET_CEILING).
+        pick = select_legs_by_confidence(db, markets=(), whole_catalog=True, **common)
     return SuggestedPicksOut(
         legs=_picked_legs_to_out(pick.legs),
         combined_probability=pick.combined_probability,
@@ -236,27 +238,23 @@ def suggest_random(
     between min_legs and max_legs rather than one fixed count. Same preview
     contract as /suggest: book the result with POST /picks."""
 
-    taken = _reserve_ai_generation_run(db, user)
-    try:
-        min_legs = max(MIN_RANDOM_LEGS, min(payload.min_legs, MAX_RANDOM_LEGS))
-        max_legs = max(min_legs, min(payload.max_legs, MAX_RANDOM_LEGS))
-        pick: ConfidencePick = select_random_legs(
-            db,
-            min_probability=payload.min_probability if payload.min_probability is not None else 0.60,
-            min_legs=min_legs,
-            max_legs=max_legs,
-            markets=tuple(payload.markets),
-            whole_catalog=not payload.markets,
-            leagues=_ai_picks_leagues(tuple(payload.leagues)),
-            days_ahead=payload.days_ahead,
-            date_from=payload.date_from,
-            date_to=payload.date_to,
-            exclude_match_ids=frozenset(payload.exclude_match_ids),
-            exclude_legs=frozenset((leg.match_id, leg.market) for leg in payload.exclude_legs),
-        )
-    except Exception:
-        ai_generation_quota.release(db, user, taken)
-        raise
+    enforce_key(f"betcodes-search:{user.id}", SEARCHES_PER_MINUTE, 60.0)
+    min_legs = max(MIN_RANDOM_LEGS, min(payload.min_legs, MAX_RANDOM_LEGS))
+    max_legs = max(min_legs, min(payload.max_legs, MAX_RANDOM_LEGS))
+    pick: ConfidencePick = select_random_legs(
+        db,
+        min_probability=payload.min_probability if payload.min_probability is not None else 0.60,
+        min_legs=min_legs,
+        max_legs=max_legs,
+        markets=tuple(payload.markets),
+        whole_catalog=not payload.markets,
+        leagues=_ai_picks_leagues(tuple(payload.leagues)),
+        days_ahead=payload.days_ahead,
+        date_from=payload.date_from,
+        date_to=payload.date_to,
+        exclude_match_ids=frozenset(payload.exclude_match_ids),
+        exclude_legs=frozenset((leg.match_id, leg.market) for leg in payload.exclude_legs),
+    )
     return SuggestedPicksOut(
         legs=_picked_legs_to_out(pick.legs),
         combined_probability=pick.combined_probability,
@@ -299,6 +297,11 @@ def book_picks(
     Every booking is recorded against the member's account as a
     BookingSlip, legs frozen exactly as resolved here -- see GET /mine for
     their own results history once matches finish (app.pick_settlement).
+
+    This is the limited step: each request that produces a code uses one of
+    the member's daily booking-code generations (Settings -> Booking codes per
+    user per day; credits and a day pass extend it). Building and checking
+    slips is unlimited.
     """
 
     if not payload.sites:
@@ -310,8 +313,18 @@ def book_picks(
             status_code=422, detail=" ".join(warnings) or "No picks to book -- select some outcomes first."
         )
 
-    site_codes = betting_sites.codes_for_sites(payload.sites, legs)
+    # One booking request = one of the member's daily code generations, however many sites it asks. Taken
+    # only now, after the picks check out (an invalid request costs nothing), and given back below when no
+    # site produced a code -- a member is never charged for a code they didn't get.
+    taken = _reserve_booking_code(db, user)
+    try:
+        site_codes = betting_sites.codes_for_sites(payload.sites, legs)
+    except Exception:
+        ai_generation_quota.release(db, user, taken)
+        raise
     ready = next((c for c in site_codes if c.status == "code_ready"), None)
+    if ready is None:
+        ai_generation_quota.release(db, user, taken)
     if ready is not None:
         status = "code_ready"
     elif all(c.status == "not_connected" for c in site_codes):

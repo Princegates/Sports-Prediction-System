@@ -129,11 +129,12 @@ class User(Base):
 
 
 class AIGenerationLog(Base):
-    """One row per call to /api/betcodes/suggest or /suggest-random that
-    actually ran the selection engine -- the ledger app.ai_generation_quota
-    counts against each account's daily cap. Deliberately separate from
-    BookingSlip: most AI Generation calls are previews a member never books,
-    and the quota is about engine calls, not booked codes.
+    """One row per booking-code generation (POST /api/betcodes/picks that
+    produced a code) -- the ledger app.ai_generation_quota counts against each
+    account's daily cap. Deliberately separate from BookingSlip: a slip is
+    also recorded for a failed attempt, and a code that was reserved and then
+    given back leaves no row here. (Until the limit moved to booking codes the
+    rows were AI Generation runs; the table kept its name.)
     """
 
     __tablename__ = "ai_generation_log"

@@ -1,6 +1,15 @@
-"""Per-user daily cap on AI Generation calls (routes_betcodes.suggest and
-suggest_random -- the Refresh button hits suggest again, so it counts the
-same way).
+"""Per-user daily cap on booking-code generations (routes_betcodes.book_picks).
+
+Building a slip -- AI Generation, Random, the slip assistant, the Refresh
+button -- is unlimited. What is limited is generating a booking code: each
+POST /api/betcodes/picks that produces a code uses one, however many betting
+sites it asks, and one that produces none is given back (``release``).
+
+(The names here, the ``ai_generation_daily_limit`` setting key and the
+``ai_generation_*`` columns date from when AI Generation runs were what was
+limited. They stayed so no column had to be renamed; everything a member or
+admin reads says "booking codes". The switch itself is one-time data fix
+``migrate._reset_limit_for_booking_codes``.)
 
 Admin-configurable globally (app_settings.ai_generation_daily_limit), with
 an optional per-user override (User.daily_ai_generation_limit_override) for
@@ -8,12 +17,12 @@ a member who pays for more. A superadmin is never limited, same bypass
 idiom as app.access's extend_grant/revoke_current_grant.
 
 On top of the daily allowance a member can buy extras (app.payments):
-credits, spent one per run only once the day's allowance is used up, and a
+credits, spent one per code only once the day's allowance is used up, and a
 24-hour pass that lifts the limit entirely.
 
 The allowance is per calendar day: it starts again in full at midnight,
 counted in UTC -- which is also Ghana's time (GMT all year, no daylight
-saving), so it renews at midnight for members there. Runs used before
+saving), so it renews at midnight for members there. Codes used before
 midnight no longer count after it.
 """
 

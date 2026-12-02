@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { fetchBettingSites } from "../api";
 import type { BettingSite, SiteCode } from "../types";
+import { codesLeftOf, quotaLabel, refreshAIGenerationQuota, useAIGenerationQuota } from "../lib/aiQuota";
 import { CopyButton } from "./CopyButton";
+import { OutOfCodesPanel } from "./OutOfCodesPanel";
 
 /** What the panel needs of each pick: enough to name it, and to notice when
  * the slip has changed. AI Generation legs and Markets picks both fit. */
@@ -27,8 +29,16 @@ interface Props {
  * site -- the site issues it, this only asks. Renders nothing until at least
  * one site's connection is built, so members are never offered a button that
  * can only fail.
+ *
+ * This is the one place the daily limit bites: each request here uses one of
+ * the member's booking codes for the day (however many sites are ticked; a
+ * request that comes back with no code is not counted). Building the slip
+ * itself is unlimited.
  */
 export function SiteCodes({ legs, book }: Props) {
+  const quota = useAIGenerationQuota();
+  const codesLeft = codesLeftOf(quota);
+  const outOfCodes = codesLeft === 0;
   const [sites, setSites] = useState<BettingSite[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -81,6 +91,7 @@ export function SiteCodes({ legs, book }: Props) {
       setError(String(e instanceof Error ? e.message : e));
     } finally {
       setBusy(false);
+      void refreshAIGenerationQuota(); // a code was used (or given back): show the new count everywhere
     }
   }
 
@@ -105,9 +116,20 @@ export function SiteCodes({ legs, book }: Props) {
           </button>
         ))}
       </div>
-      <button className="btn" style={{ marginTop: 12 }} onClick={handleGenerate} disabled={busy || chosen.length === 0}>
-        {busy ? "Asking the sites…" : `Get booking code${chosen.length === 1 ? "" : "s"}`}
+      <button
+        className="btn"
+        style={{ marginTop: 12 }}
+        onClick={handleGenerate}
+        disabled={busy || chosen.length === 0 || outOfCodes}
+      >
+        {busy ? "Asking the sites…" : outOfCodes ? "No booking codes left today" : "Get booking code"}
       </button>
+      {quotaLabel(quota) && !outOfCodes && (
+        <p className="setting-note" style={{ marginTop: 8, marginBottom: 0 }} role="status">
+          {quotaLabel(quota)}. One code from any number of sites uses one.
+        </p>
+      )}
+      {outOfCodes && <OutOfCodesPanel />}
       {busy && (
         <p className="setting-note" style={{ marginTop: 8 }}>
           Can take up to a couple of minutes -- each site is asked for a real price on this exact slip.

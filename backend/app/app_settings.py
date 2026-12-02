@@ -150,11 +150,14 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("betcode_max_legs", "int", "betcode", "Default leg cap",
                 "How many matches a generated slip may combine.",
                 default=8, minimum=1, maximum=15),
-    SettingSpec("ai_generation_daily_limit", "int", "betcode", "AI Generation calls per user per day",
-                "Caps how many times a member can run AI Generation (including the Refresh button) "
-                "each day; the allowance renews in full at midnight (UTC, which is Ghana time) -- superadmins are never limited. Set a higher per-user limit "
-                "under that member's row on the Users page for someone who's paid for more access.",
-                default=50, minimum=1, maximum=100000),
+    SettingSpec("ai_generation_daily_limit", "int", "betcode", "Booking codes per user per day",
+                "How many booking codes a member can generate each day (one per Get-code request, however "
+                "many betting sites it asks; a request that produces no code isn't counted). Building and "
+                "checking slips is unlimited. The allowance renews in full at midnight (UTC, which is Ghana "
+                "time) -- superadmins are never limited. Bought extra codes are spent after it, and a day "
+                "pass lifts it for 24 hours. Set a different limit for one member under their row on the "
+                "Users page.",
+                default=10, minimum=1, maximum=100000),
 
     # --- Access ----------------------------------------------------------
     SettingSpec("pricing_label", "str", "access", "Price shown to visitors",

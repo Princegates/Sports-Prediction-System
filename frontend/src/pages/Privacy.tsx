@@ -25,8 +25,8 @@ const COLLECTED: { what: string; detail: string; why: string }[] = [
   {
     what: "How you use the service",
     detail:
-      "Matches you looked at, your AI Generation runs and settings, slips and selections you saved, and picks you chose. Your referral code and who you referred.",
-    why: "To run the features you use, enforce run limits, and show your history.",
+      "Matches you looked at, your booking code requests and settings, slips and selections you saved, and picks you chose. Your referral code and who you referred.",
+    why: "To run the features you use, enforce booking code limits, and show your history.",
   },
   {
     what: "Messages to Guda",

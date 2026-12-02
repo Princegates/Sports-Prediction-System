@@ -83,6 +83,31 @@ def upcoming_match_for_quota(db_session):
     return match
 
 
+@pytest.fixture()
+def booking_site(monkeypatch):
+    """A betting site that always issues a code, so a booking can be made."""
+
+    from app.betcode import sites as betting_sites
+    from app.betcode.sites import ConnectorResult
+
+    class Connector:
+        def create_code(self, legs):
+            return ConnectorResult(code="PAY001", link="https://example.test/?code=PAY001", unavailable_match_ids=[])
+
+    registry = [betting_sites.Site("sportybet_gh", "SportyBet Gh", lambda: Connector())]
+    monkeypatch.setattr(betting_sites, "SITES", registry)
+    monkeypatch.setattr(betting_sites, "SITES_BY_KEY", {x.key: x for x in registry})
+
+
+def _book_code(auth_headers, match):
+    return client.post(
+        "/api/betcodes/picks",
+        json={"picks": [{"match_id": match.id, "market": "Match Result", "selection": "Home Win"}],
+              "sites": ["sportybet_gh"]},
+        headers=auth_headers,
+    ).status_code
+
+
 def _user_id(db_session) -> int:
     return db_session.query(User).filter(User.email == "test-user@example.com").one().id
 
@@ -602,7 +627,9 @@ def test_a_paid_day_pass_lifts_the_limit_for_24_hours(db_session, auth_headers, 
     assert 23.9 < hours <= 24.0
 
 
-def test_credits_are_spent_only_after_the_daily_allowance(db_session, auth_headers, upcoming_match_for_quota):
+def test_credits_are_spent_only_after_the_daily_allowance(
+    db_session, auth_headers, upcoming_match_for_quota, booking_site
+):
     from app.db.models import User
 
     app_settings.set_values(db_session, {"ai_generation_daily_limit": 1})
@@ -610,17 +637,16 @@ def test_credits_are_spent_only_after_the_daily_allowance(db_session, auth_heade
     user.ai_generation_credits = 2
     db_session.commit()
 
-    statuses = [
-        client.post("/api/betcodes/suggest", json={"min_probability": 0.5}, headers=auth_headers).status_code
-        for _ in range(4)
-    ]
+    statuses = [_book_code(auth_headers, upcoming_match_for_quota) for _ in range(4)]
 
     assert statuses == [200, 200, 200, 429]  # allowance, then two credits, then blocked
     db_session.expire_all()
     assert db_session.get(User, user.id).ai_generation_credits == 0
 
 
-def test_a_day_pass_means_no_limit_and_does_not_eat_the_allowance(db_session, auth_headers, upcoming_match_for_quota):
+def test_a_day_pass_means_no_limit_and_does_not_eat_the_allowance(
+    db_session, auth_headers, upcoming_match_for_quota, booking_site
+):
     import datetime as dt
 
     from app.db.models import AIGenerationLog, User
@@ -632,13 +658,13 @@ def test_a_day_pass_means_no_limit_and_does_not_eat_the_allowance(db_session, au
     db_session.commit()
 
     for _ in range(4):
-        assert client.post("/api/betcodes/suggest", json={"min_probability": 0.5}, headers=auth_headers).status_code == 200
+        assert _book_code(auth_headers, upcoming_match_for_quota) == 200
     assert db_session.query(AIGenerationLog).count() == 0
 
     user.ai_unlimited_until = utcnow() - dt.timedelta(minutes=1)  # pass ends
     db_session.commit()
-    assert client.post("/api/betcodes/suggest", json={"min_probability": 0.5}, headers=auth_headers).status_code == 200
-    assert client.post("/api/betcodes/suggest", json={"min_probability": 0.5}, headers=auth_headers).status_code == 429
+    assert _book_code(auth_headers, upcoming_match_for_quota) == 200
+    assert _book_code(auth_headers, upcoming_match_for_quota) == 429
 
 
 def test_the_quota_endpoint_reports_what_is_left(db_session, auth_headers):
@@ -689,7 +715,7 @@ def test_the_admin_list_says_what_was_bought_and_what_hubtel_said(db_session, au
     rows = client.get("/api/admin/payments", headers=admin).json()
     labels = {r["product"]: r["product_label"] for r in rows}
     assert labels["access"] == "Access, 5 days"
-    assert "extra AI Generation runs" in labels.get("ai_pack_3", "extra AI Generation runs")  # pack only if offered
+    assert "extra booking codes" in labels.get("ai_pack_3", "extra booking codes")  # pack only if offered
     assert all(r["provider_detail"] is None and r["last_checked_at"] is None for r in rows)  # Hubtel not asked yet
 
     # Once Hubtel has been asked, its raw answer is visible for debugging.

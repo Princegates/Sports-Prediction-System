@@ -18,11 +18,11 @@ const PRODUCTS: { name: string; rule: string }[] = [
     rule: "Starts as soon as payment is confirmed. Final sale, no refund.",
   },
   {
-    name: "Packs of extra AI Generation runs",
-    rule: "Final sale, no refund, whether the runs are used or not.",
+    name: "Packs of extra booking codes",
+    rule: "Final sale, no refund, whether the codes are used or not.",
   },
   {
-    name: "24-hour unlimited AI Generation pass",
+    name: "24-hour unlimited booking codes pass",
     rule: "Final sale, no refund.",
   },
   {

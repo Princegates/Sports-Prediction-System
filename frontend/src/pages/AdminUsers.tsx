@@ -390,7 +390,7 @@ export function AdminUsers() {
 
   async function handleSetAIGenerationLimit(u: AdminUser) {
     const raw = window.prompt(
-      "AI Generation runs per day for this account (including Refresh). Leave blank to use the " +
+      "Booking codes per day for this account (building slips is unlimited). Leave blank to use the " +
         "site-wide default (Settings -> Booking codes).",
       u.ai_generation_daily_limit_override === null ? "" : String(u.ai_generation_daily_limit_override),
     );

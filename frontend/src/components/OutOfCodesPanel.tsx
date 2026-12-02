@@ -12,13 +12,14 @@ function formatFreeAt(iso: string): string {
   return sameDay ? `today at ${time}` : `${at.toLocaleDateString([], { weekday: "short" })} at ${time}`;
 }
 
-/** What a member sees the moment they're out of AI Generation runs: when the
- * daily allowance renews (midnight), the extras they can buy (when online payment is on), and
- * -- always, as the backup -- a WhatsApp message to an admin, which is also
- * the only way to get more when online payment isn't switched on. Meant to
- * sit right where the disabled Generate button is, so there's always a next
- * step on the same screen. */
-export function OutOfRunsPanel({ heading = "You've used all your AI Generation runs for today" }: { heading?: string }) {
+/** What a member sees the moment they're out of booking codes for the day:
+ * when the allowance renews (midnight), the extras they can buy (when online
+ * payment is on), and -- always, as the backup -- a WhatsApp message to an
+ * admin, which is also the only way to get more when online payment isn't
+ * switched on. Meant to sit right where the disabled Get-code button is, so
+ * there's always a next step on the same screen. Building slips stays
+ * unlimited, and the panel says so. */
+export function OutOfCodesPanel({ heading = "You've used all your booking codes for today" }: { heading?: string }) {
   const { user } = useAuth();
   const quota = useAIGenerationQuota();
   const [whatsapp, setWhatsapp] = useState<string | null>(null);
@@ -35,20 +36,21 @@ export function OutOfRunsPanel({ heading = "You've used all your AI Generation r
       <p style={{ margin: "0 0 4px", fontWeight: 600 }}>{heading}</p>
       <p className="setting-note" style={{ margin: "0 0 12px" }}>
         {quota?.next_free_at
-          ? `Your daily runs renew in full ${formatFreeAt(quota.next_free_at)}.`
-          : "Your daily runs renew in full at midnight."}
-        {canBuy ? " Or get more now:" : " Need more sooner? An admin can add runs for you."}
+          ? `Your daily codes renew in full ${formatFreeAt(quota.next_free_at)}.`
+          : "Your daily codes renew in full at midnight."}
+        {" You can still build and check as many slips as you like."}
+        {canBuy ? " Or get more codes now:" : " Need more sooner? An admin can add codes for you."}
       </p>
 
-      <AIGenerationExtras heading="Buy more runs" />
+      <AIGenerationExtras heading="Buy more codes" />
 
       {whatsapp && (
         <p className="setting-note" style={{ margin: 0 }}>
-          {canBuy ? "Prefer another way to pay, or had a problem paying?" : "Ask for more runs:"}{" "}
+          {canBuy ? "Prefer another way to pay, or had a problem paying?" : "Ask for more codes:"}{" "}
           <a
             href={whatsappLink(
               whatsapp,
-              `Hi, I've used all my AI Generation runs and would like more. My account email is ${user?.email ?? ""}.`,
+              `Hi, I've used all my booking codes for today and would like more. My account email is ${user?.email ?? ""}.`,
             )}
             target="_blank"
             rel="noreferrer noopener"

@@ -1,11 +1,11 @@
 """What can be bought with Hubtel besides access time.
 
 Access itself ("access") is priced by the Settings -> Access price fields and
-cut as an AccessCode (app.payments.service). Everything here is an AI
-Generation extra, applied straight to the account: credit packs add runs that
+cut as an AccessCode (app.payments.service). Everything here is a booking-code
+extra, applied straight to the account: credit packs add booking codes that
 are spent only after the day's allowance is used up, and the day pass lifts
-the daily limit for 24 hours. Prices are admin-editable settings (0 hides a
-product); the quantities are fixed here.
+the daily booking-code limit for 24 hours. Prices are admin-editable settings
+(0 hides a product); the quantities are fixed here.
 """
 
 from __future__ import annotations
@@ -27,10 +27,10 @@ class Product:
 
 
 AI_PRODUCTS: tuple[Product, ...] = (
-    Product("ai_pack_3", "3 extra AI Generation runs", "ai_credits", "ai_pack_3_price", credits=3),
-    Product("ai_pack_6", "6 extra AI Generation runs", "ai_credits", "ai_pack_6_price", credits=6),
-    Product("ai_pack_10", "10 extra AI Generation runs", "ai_credits", "ai_pack_10_price", credits=10),
-    Product("ai_unlimited_day", "Unlimited AI Generation for 24 hours", "ai_unlimited", "ai_unlimited_day_price", hours=24),
+    Product("ai_pack_3", "3 extra booking codes", "ai_credits", "ai_pack_3_price", credits=3),
+    Product("ai_pack_6", "6 extra booking codes", "ai_credits", "ai_pack_6_price", credits=6),
+    Product("ai_pack_10", "10 extra booking codes", "ai_credits", "ai_pack_10_price", credits=10),
+    Product("ai_unlimited_day", "Unlimited booking codes for 24 hours", "ai_unlimited", "ai_unlimited_day_price", hours=24),
 )
 
 BY_KEY: dict[str, Product] = {p.key: p for p in AI_PRODUCTS}

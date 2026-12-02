@@ -691,7 +691,7 @@ def set_user_ai_generation_limit(
     admin: User = Depends(require_superadmin),
     db: Session = Depends(get_db),
 ) -> AdminUserOut:
-    """Overrides the global AI Generation daily cap (Settings -> Booking
+    """Overrides the global daily booking-code limit (Settings -> Booking
     codes) for one account -- for a member who's paid for more access.
     ``daily_limit: null`` clears the override, falling back to the global
     setting again."""

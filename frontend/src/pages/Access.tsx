@@ -215,7 +215,7 @@ function PaymentReturn({ reference, cancelled, onSettled, onDismiss }: {
     checking: { title: "Confirming your payment...", body: "This usually takes a few seconds. Please keep this page open." },
     completed: {
       title: "Payment received",
-      body: product === "access" ? "Your access is active -- thank you!" : "Your AI Generation extras are ready -- thank you!",
+      body: product === "access" ? "Your access is active -- thank you!" : "Your extra booking codes are ready -- thank you!",
     },
     cancelled: { title: "Payment cancelled", body: "You weren't charged. You can try again below, or ask an admin for a code." },
     failed: {
@@ -440,7 +440,7 @@ export function Access() {
 
       {!accessLoading && hasAccess && accessStatus?.status !== "unlimited" && (
         <div style={{ maxWidth: 480, margin: "0 auto" }}>
-          <AIGenerationExtras heading="AI Generation extras" />
+          <AIGenerationExtras heading="Extra booking codes" />
         </div>
       )}
 

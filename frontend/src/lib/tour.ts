@@ -182,7 +182,7 @@ export const TOUR_STEPS: TourStep[] = [
       "If your settings make a long shot, Guda pops up to warn you. It only warns. You are still free to go ahead.",
       "Look over the games we found. Remove any you don't like.",
       "Copy your games, or get a booking code. A booking code is a short code you type into a betting site to load all your games at once. It works on the sites we support.",
-      "Each time you generate, you use 1 run. The number of runs you have left today is shown on the page.",
+      "Build as many slips as you like -- there is no limit on that. Getting a booking code uses one of your daily booking codes. The number you have left today is shown on the page.",
     ],
     tryIt: "Tap the glowing button, then try “Low risk”.",
     target: ["nav-generate"],

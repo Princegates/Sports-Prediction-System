@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { fetchPaymentOptions, startPaymentCheckout } from "../api";
 import type { AIProduct } from "../types";
 
-/** The AI Generation extras on sale (extra-run packs, a 24-hour unlimited
+/** The booking-code extras on sale (extra-code packs, a 24-hour unlimited
  * pass) as one button each, paid through Hubtel's hosted checkout. Prices and
  * which extras exist come from the server, so an admin's price change shows
  * up here with no deploy; renders nothing when none are on sale (online
@@ -24,7 +24,7 @@ export function useAIProducts(): AIProduct[] {
   return products;
 }
 
-export function AIGenerationExtras({ heading = "Need more AI Generation runs?" }: { heading?: string }) {
+export function AIGenerationExtras({ heading = "Need more booking codes?" }: { heading?: string }) {
   const products = useAIProducts();
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -47,7 +47,7 @@ export function AIGenerationExtras({ heading = "Need more AI Generation runs?" }
     <div className="card card-pad" style={{ marginBottom: 16 }}>
       <h3 style={{ marginTop: 0, fontSize: 15 }}>{heading}</h3>
       <p className="setting-note" style={{ marginTop: 0 }}>
-        Pay with mobile money or card. Extra runs are used after your daily allowance and never expire; the day pass
+        Pay with mobile money or card. Extra codes are used after your daily allowance and never expire; the day pass
         removes the limit for 24 hours.
       </p>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
