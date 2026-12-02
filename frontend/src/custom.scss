@@ -757,32 +757,25 @@ body {
 }
 
 
-// "Runs left" count beside the AI Generation navigation entries
+// Low / out-of-booking-codes dot on the AI Generation navigation entries
 // (components/AIGenerationCount.tsx).
-.nav-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
+.nav-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-left: 6px;
+  border-radius: 50%;
+  vertical-align: middle;
+  background: var(--warning);
 
-  &.low { background: color-mix(in srgb, var(--warning) 22%, transparent); color: var(--warning); }
-  &.empty { background: color-mix(in srgb, var(--critical) 22%, transparent); color: var(--critical); }
+  &.empty { background: var(--critical); }
 
   &.on-icon {
     position: absolute;
-    top: -6px;
-    left: calc(50% + 4px);
-    min-width: 16px;
-    height: 16px;
-    font-size: 10px;
+    top: -3px;
+    left: calc(50% + 6px);
+    margin-left: 0;
+    border: 2px solid var(--bg-surface, #111);
+    box-sizing: content-box;
   }
 }
