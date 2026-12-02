@@ -208,3 +208,79 @@ def test_claude_is_skipped_once_smart_mode_is_over_its_daily_cap(db_session, aut
     db_session.commit()
     monkeypatch.setattr(agent, "_client", lambda values: pytest.fail("must not be called"))
     assert slip_request.understand(db_session, "x", user_id=auth_user.id) is None
+
+
+# --- why a call failed, and surviving a provider that rejects JSON mode -----------
+
+
+class _Resp:
+    def __init__(self, status=200, body=None, text=""):
+        self.status_code, self._body, self.text = status, body, text
+
+    def raise_for_status(self):
+        import requests
+        if self.status_code >= 400:
+            err = requests.HTTPError(f"{self.status_code} error")
+            err.response = self
+            raise err
+
+    def json(self):
+        return self._body
+
+
+def _values(**kw):
+    return {"assistant_llm_base_url": "https://x.test/v1", "assistant_llm_api_key": "k",
+            "assistant_llm_model": "m", "assistant_llm_timeout": 20.0, **kw}
+
+
+def _ok(text, finish="stop"):
+    return _Resp(200, {"choices": [{"message": {"content": text}, "finish_reason": finish}]})
+
+
+def test_json_mode_rejected_is_retried_without_it(monkeypatch):
+    sent = []
+
+    def fake_post(url, json, headers, timeout):
+        sent.append(dict(json))
+        return _Resp(400, text="response_format unsupported") if "response_format" in json else _ok('{"max_legs": 3}')
+
+    monkeypatch.setattr(llm.requests, "post", fake_post)
+    text, why = llm._call(_values(), "s", "u", max_tokens=100, json_mode=True)
+    assert text == '{"max_legs": 3}' and why is None
+    assert "response_format" in sent[0] and "response_format" not in sent[1]
+
+
+def test_call_explains_each_kind_of_failure(monkeypatch):
+    monkeypatch.setattr(llm.requests, "post", lambda *a, **k: _Resp(404, text='{"error": "model not found"}'))
+    assert "HTTP 404" in llm._call(_values(), "s", "u", max_tokens=10)[1]
+
+    def boom(*a, **k):
+        raise llm.requests.Timeout()
+    monkeypatch.setattr(llm.requests, "post", boom)
+    assert "timed out after 20s" in llm._call(_values(), "s", "u", max_tokens=10)[1]
+
+    monkeypatch.setattr(llm.requests, "post", lambda *a, **k: _ok("", finish="length"))
+    why = llm._call(_values(), "s", "u", max_tokens=10)[1]
+    assert "empty reply" in why and "ran out of output tokens" in why
+
+
+def test_ask_json_reports_the_reason_when_asked(db_session, monkeypatch):
+    _gemini(db_session)
+    monkeypatch.setattr(llm.requests, "post", lambda *a, **k: _Resp(403, text="API key invalid"))
+    errors: list[str] = []
+    assert llm.ask_json(db_session, "s", "u", errors=errors) is None
+    assert len(errors) == 1 and "HTTP 403" in errors[0] and "API key invalid" in errors[0]
+
+
+def test_only_an_admin_is_told_why_it_failed(db_session, auth_headers, monkeypatch):
+    from app.db.models import User
+    _gemini(db_session)
+    monkeypatch.setattr(llm.requests, "post", lambda *a, **k: _Resp(404, text="model not found"))
+    member = client.post("/api/betcodes/assistant", json={"text": "x"}, headers=auth_headers)
+    assert member.status_code == 502 and "Admin" not in member.json()["detail"]
+
+    db_session.query(User).update({"role": "superadmin"})
+    db_session.commit()
+    admin = client.post("/api/betcodes/assistant", json={"text": "y"}, headers=auth_headers)
+    assert admin.status_code == 502
+    assert "[Admin:" in admin.json()["detail"] and "HTTP 404" in admin.json()["detail"]

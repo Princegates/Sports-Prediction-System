@@ -240,7 +240,9 @@ def has_allowance(db: Session, user_id: int) -> bool:
     return llm_quota_left(db, user_id)
 
 
-def _ask_claude(db: Session, system_prompt: str, text: str, user_id: int, now: dt.datetime) -> str | None:
+def _ask_claude(
+    db: Session, system_prompt: str, text: str, user_id: int, now: dt.datetime, errors: list[str] | None = None
+) -> str | None:
     """Claude's reading of the request, or ``None``. Honors smart mode's own
     per-user and site-wide daily caps and counts the call against them."""
 
@@ -260,11 +262,15 @@ def _ask_claude(db: Session, system_prompt: str, text: str, user_id: int, now: d
         )
     except Exception as exc:  # noqa: BLE001 -- the assistant must never take the page down
         logger.warning("slip assistant: Claude call failed (%s: %s)", type(exc).__name__, exc)
+        if errors is not None:
+            errors.append(f"Claude ({values.get('assistant_agent_model') or 'claude-haiku-5-5'}): {type(exc).__name__}: {str(exc)[:160]}")
         return None
     return agent._text_of(response.content) or None
 
 
-def understand(db: Session, text: str, *, user_id: int, now: dt.datetime | None = None) -> SlipRequest | None:
+def understand(
+    db: Session, text: str, *, user_id: int, now: dt.datetime | None = None, errors: list[str] | None = None
+) -> SlipRequest | None:
     """The settings a request asks for, or ``None`` when no configured
     provider could read it (off, over a daily allowance, a slow or garbled
     reply). Providers are tried in the admin's order; the first reply that
@@ -282,11 +288,13 @@ def understand(db: Session, text: str, *, user_id: int, now: dt.datetime | None 
         if provider == "gemini":
             db.add(AssistantUsage(user_id=user_id, kind=LLM_USAGE_KIND, created_at=now))
             db.commit()
-            reply = llm.ask_json(db, system_prompt, text)
+            reply = llm.ask_json(db, system_prompt, text, errors=errors)
         else:
-            reply = _ask_claude(db, system_prompt, text, user_id, now)
+            reply = _ask_claude(db, system_prompt, text, user_id, now, errors)
         raw = _parse_json(reply) if reply else None
         if raw is not None:
             return sanitise(raw, db, now.date())
         logger.warning("slip assistant: %s gave no usable reply (%.120s)", provider, reply or "")
+        if reply and errors is not None:
+            errors.append(f"{provider}: replied, but not with JSON settings: {reply[:120]!r}")
     return None

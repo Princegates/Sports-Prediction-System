@@ -203,9 +203,14 @@ def slip_assistant(
         raise HTTPException(status_code=503, detail="The slip assistant isn't switched on yet. Use the settings below.")
     if not slip_request.has_allowance(db, user.id):
         raise HTTPException(status_code=429, detail="You've used today's assistant requests. Use the settings below.")
-    result = slip_request.understand(db, payload.text, user_id=user.id)
+    why: list[str] = []
+    result = slip_request.understand(db, payload.text, user_id=user.id, errors=why)
     if result is None:
-        raise HTTPException(status_code=502, detail="Couldn't read that just now. Try again, or use the settings below.")
+        detail = "Couldn't read that just now. Try again, or use the settings below."
+        if user.role == "superadmin" and why:
+            # Only an admin sees why (a wrong model name, a rejected key, a timeout): it is theirs to fix.
+            detail += " [Admin: " + " | ".join(why) + "]"
+        raise HTTPException(status_code=502, detail=detail)
     c = result.criteria
     return SlipRequestOut(
         summary=result.summary,
