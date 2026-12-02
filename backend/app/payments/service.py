@@ -63,7 +63,32 @@ MEMBER_CHECKOUT_FAILED = (
 
 
 class PaymentError(Exception):
-    """Something the member should be told, verbatim."""
+    """Something the member should be told, verbatim.
+
+    ``admin_note`` is the real reason when the member's message is deliberately
+    vague (Hubtel refused to start a checkout): only an admin is ever shown it."""
+
+    def __init__(self, message: str, admin_note: str | None = None):
+        super().__init__(message)
+        self.admin_note = admin_note
+
+
+def admin_note_for(exc: "hubtel.HubtelError") -> str:
+    """One line saying why Hubtel couldn't start the checkout: its own words where it gave any, plus our plain
+    explanation. Never the request we sent (that carries the merchant account) or any credential."""
+
+    detail = exc.detail or {}
+    parts = [str(exc)]
+    if detail.get("http_status"):
+        parts.append(f"HTTP {detail['http_status']}")
+    if detail.get("explanation"):
+        parts.append(str(detail["explanation"]))
+    reply = detail.get("hubtel_reply")
+    if reply:
+        parts.append(f"Hubtel said: {str(reply)[:300]}")
+    elif detail.get("technical"):
+        parts.append(str(detail["technical"]))
+    return " ".join(parts)
 
 
 def _price(db: Session) -> tuple[float, int, str]:
@@ -164,8 +189,8 @@ def start_checkout(db: Session, user: User, product_key: str = products.ACCESS) 
         # The full story for the admin Payments page ("What Hubtel said")...
         payment.provider_detail = {"error": str(exc), **exc.detail}
         db.commit()
-        # ...and a plain one for the member, who can't fix Hubtel settings.
-        raise PaymentError(MEMBER_CHECKOUT_FAILED) from exc
+        # ...and a plain one for the member, who can't fix Hubtel settings (an admin is shown the real reason).
+        raise PaymentError(MEMBER_CHECKOUT_FAILED, admin_note_for(exc)) from exc
 
     payment.checkout_id = result.checkout_id
     payment.checkout_url = result.checkout_url

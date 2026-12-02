@@ -50,7 +50,10 @@ def start_checkout(
     try:
         payment = service.start_checkout(db, user, payload.product if payload else products.ACCESS)
     except service.PaymentError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        detail = str(exc)
+        if user.role == "superadmin" and exc.admin_note:
+            detail += f" [Admin: {exc.admin_note}]"
+        raise HTTPException(status_code=400, detail=detail) from exc
     return CheckoutOut(reference=payment.client_reference, checkout_url=payment.checkout_url or "")
 
 

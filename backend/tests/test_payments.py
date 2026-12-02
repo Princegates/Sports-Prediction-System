@@ -1125,3 +1125,39 @@ def test_extra_booking_codes_are_sold_at_the_same_prices_as_the_old_ai_packs(db_
     assert [offered[k]["label"] for k in ("ai_pack_3", "ai_pack_6", "ai_pack_10", "ai_unlimited_day")] == [
         "3 extra booking codes", "6 extra booking codes", "10 extra booking codes", "Unlimited booking codes for 24 hours",
     ]
+
+
+def test_only_a_superadmin_is_told_why_the_checkout_couldnt_start(db_session, auth_headers, configured, monkeypatch):
+    app_settings.set_values(db_session, {"hubtel_client_id": "ID-7f3a", "hubtel_client_secret": "s3cr3t-VALUE-9f2"})
+    monkeypatch.setattr(
+        hubtel.requests, "post",
+        lambda url, **k: _HubtelReply(401, {"message": "Unauthorized", "responseCode": "4101"}),
+    )
+
+    member = client.post("/api/payments/checkout", headers=auth_headers)
+    assert member.status_code == 400
+    assert member.json()["detail"] == service.MEMBER_CHECKOUT_FAILED  # unchanged: nothing for a member to act on
+
+    from app.db.models import User
+
+    db_session.query(User).update({"role": "superadmin"})
+    db_session.commit()
+    admin = client.post("/api/payments/checkout", headers=auth_headers)
+    detail = admin.json()["detail"]
+    assert detail.startswith(service.MEMBER_CHECKOUT_FAILED) and "[Admin:" in detail
+    assert "HTTP 401" in detail and "Unauthorized" in detail
+    # Never the request we sent (it holds the merchant account) or any credential's value.
+    assert "11684" not in detail and "s3cr3t-VALUE-9f2" not in detail and "ID-7f3a" not in detail
+
+
+def test_the_admin_note_says_when_hubtel_couldnt_be_reached_at_all(db_session, auth_headers, configured, monkeypatch):
+    def refuse(url, **kwargs):
+        raise hubtel.requests.ConnectionError("refused")
+
+    monkeypatch.setattr(hubtel.requests, "post", refuse)
+    from app.db.models import User
+
+    db_session.query(User).update({"role": "superadmin"})
+    db_session.commit()
+    detail = client.post("/api/payments/checkout", headers=auth_headers).json()["detail"]
+    assert "[Admin:" in detail and "Couldn't reach Hubtel" in detail and "ConnectionError" in detail
