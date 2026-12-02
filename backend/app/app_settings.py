@@ -241,6 +241,12 @@ REGISTRY: tuple[SettingSpec, ...] = (
                 "by Hubtel before it will answer. Must be a hubtel.com address; changing it clears the API "
                 "ID and secret, so enter them again in the same save.", env_attr="hubtel_status_url"),
 
+    SettingSpec("hubtel_certification_probe", "bool", "payments", "Hubtel certification probe (temporary)",
+                "Switch on ONLY while Hubtel's certification tool is running, then off again. On, this server "
+                "answers GET /hubtel/certification/orders/<ClientReference> with {\"fulfilments\": n, "
+                "\"status\": \"...\"} -- how many times that order was fulfilled -- so Hubtel can confirm a "
+                "duplicate callback did not fulfil it twice. Off (the default), that address answers 404. It "
+                "shows nothing else: no names, emails or amounts.", default=False),
     SettingSpec("ai_pack_3_price", "float", "payments", "Booking codes pack: 3 extra codes (price)",
                 "Bought with Hubtel on top of the daily booking-code limit; spent once the day's codes are used "
                 "up and never expire. Same price as the old AI Generation pack. 0 hides the pack.", default=10.0, minimum=0, maximum=100000),

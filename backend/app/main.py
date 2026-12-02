@@ -21,6 +21,7 @@ from app.api.routes_winning_slips import router as winning_slips_router
 from app.api.routes_auth import router as auth_router
 from app.api.routes_banner import admin_router as banner_admin_router, router as banner_router
 from app.api.routes_explain import router as explain_router
+from app.api.routes_hubtel_certification import router as hubtel_certification_router
 from app.api.routes_betcodes import router as betcodes_router
 from app.api.routes_chat import router as chat_router
 from app.api.routes_matches import router as matches_router
@@ -552,6 +553,7 @@ app.include_router(admin_router)
 app.include_router(winning_slips_router)
 app.include_router(banner_router)
 app.include_router(explain_router)
+app.include_router(hubtel_certification_router)
 app.include_router(banner_admin_router)
 app.include_router(settings_router)
 app.include_router(access_router)
