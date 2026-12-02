@@ -436,9 +436,10 @@ def test_suggest_with_no_qualifying_match_explains_why(auth_headers, db_session)
 
 @pytest.fixture()
 def many_matches(db_session):
-    """25 independent 85%-favored matches -- comfortably more than the
-    20-leg cap, so a random draw always has something to pick from
-    regardless of which ones the shuffle lands on."""
+    """25 independent matches whose home side is a 55-89% favourite -- comfortably more than the
+    20-leg cap, so a random draw always has something to pick from regardless of which ones the
+    shuffle lands on. They differ on purpose: with no market chosen only legs the teams lift above
+    the usual rate are used (selection.typical_rates), and a field of identical matches has none."""
 
     matches = []
     for i in range(25):
@@ -455,7 +456,7 @@ def many_matches(db_session):
         db_session.add(m)
         db_session.commit()
         db_session.refresh(m)
-        db_session.add(_prediction(m.id))
+        db_session.add(_prediction(m.id, home=0.55 + 0.014 * i))
         db_session.commit()
         matches.append(m)
     return matches

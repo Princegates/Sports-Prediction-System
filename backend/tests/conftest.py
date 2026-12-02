@@ -36,9 +36,10 @@ def _reset_rate_limits():
     call it deliberately instead."""
 
     from app.api.routes_public import clear_landing_cache
-    from app.betcode import msport, sportybet
+    from app.betcode import msport, selection, sportybet
 
     def _clear():
+        selection.clear_typical_rates()
         rate_limit.reset()
         clear_landing_cache()
         sportybet.BREAKER.reset()

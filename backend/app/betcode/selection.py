@@ -55,6 +55,7 @@ import datetime as dt
 import hashlib
 import math
 import random
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -109,6 +110,86 @@ SURE_BET_MARKETS = frozenset({
     "HT Total Goals 2.5", "HT Total Goals 3.5", "HT Total Goals 4.5",
     "2H Total Goals 3.5", "2H Total Goals 4.5",
 })
+
+
+# --- picks the teams justify, not lines nearly every match clears ----------------------
+#
+# Ranking by raw probability puts "Over 0.5" and "Under 4.5" first: on almost any
+# match they are 90%+ whoever is playing, so a high number there says nothing
+# about these two teams. What the model knows about the teams -- their strength
+# (Elo), recent results, goals scored and conceded, shots -- shows up as how far a
+# match's number sits ABOVE what that line usually is. A home win at 78% when a
+# home win is usually 45% is the teams talking; Under 4.5 at 91% when it is
+# usually 92% is not.
+#
+# "Usually" is the average calibrated probability of the same line over every
+# scheduled match in the next two weeks (all leagues): a self-updating base rate
+# that needs no extra data. The gap is the leg's ``team edge``.
+TYPICAL_WINDOW_DAYS = 14
+MIN_REFERENCE_MATCHES = 12   # fewer upcoming matches than this and "usual" is noise: no edge is applied
+MIN_TEAM_EDGE = 0.03         # with no market chosen, a leg must beat the usual rate by this much
+EDGE_WEIGHT = 1.0            # ranking: probability + EDGE_WEIGHT x edge
+ACCUMULATOR_EDGE_BONUS = 0.25  # the accumulator's distance-to-target is reduced by this x edge
+_TYPICAL_TTL_SECONDS = 300
+_typical_cache: dict[int, tuple[float, dict[tuple[str, str], float]]] = {}
+
+
+def clear_typical_rates() -> None:
+    _typical_cache.clear()
+
+
+def typical_rates(db: Session) -> dict[tuple[str, str], float]:
+    """The usual probability of each (market, selection): its average over the
+    latest prediction of every scheduled match in the coming two weeks, after
+    the same calibration the picks use. Empty when fewer than
+    MIN_REFERENCE_MATCHES matches are scheduled -- no edge is then applied.
+    Kept five minutes per database, so a search doesn't pay for it twice."""
+
+    key = id(db.get_bind())
+    cached = _typical_cache.get(key)
+    now = time.monotonic()
+    if cached is not None and now - cached[0] < _TYPICAL_TTL_SECONDS:
+        return cached[1]
+
+    start = utcnow()
+    end = start + dt.timedelta(days=TYPICAL_WINDOW_DAYS)
+    match_ids = list(db.execute(
+        select(Match.id).where(Match.date >= start, Match.date <= end, Match.status == "SCHEDULED")
+    ).scalars())
+    rates: dict[tuple[str, str], float] = {}
+    if len(match_ids) >= MIN_REFERENCE_MATCHES:
+        latest: dict[int, Prediction] = {}
+        for prediction in db.execute(
+            select(Prediction).where(Prediction.match_id.in_(match_ids)).order_by(Prediction.created_at.asc())
+        ).scalars():
+            latest[prediction.match_id] = prediction
+        if len(latest) >= MIN_REFERENCE_MATCHES:
+            calibration = LegCalibration.load(db)
+            totals: dict[tuple[str, str], float] = {}
+            counts: Counter[tuple[str, str]] = Counter()
+            # Every outcome of every match, not the stronger/weaker-filtered set generation_outcomes
+            # offers: "usual" is what the line is for a typical match, favourites and underdogs alike.
+            for prediction in latest.values():
+                for o in outcomes_from_prediction(prediction):
+                    p = calibration.apply(o.market, o.probability) if calibration.curves else o.probability
+                    totals[(o.market, o.selection)] = totals.get((o.market, o.selection), 0.0) + p
+                    counts[(o.market, o.selection)] += 1
+            rates = {k: totals[k] / counts[k] for k in totals if counts[k] >= MIN_REFERENCE_MATCHES}
+    _typical_cache[key] = (now, rates)
+    return rates
+
+
+def team_edge(rates: dict[tuple[str, str], float], market: str, selection: str, probability: float) -> float:
+    """How far ``probability`` sits above the usual rate of that line; 0 when the usual rate isn't known."""
+
+    usual = rates.get((market, selection))
+    return 0.0 if usual is None else probability - usual
+
+
+def _team_driven(o: Outcome, rates: dict[tuple[str, str], float]) -> bool:
+    """Whether a leg is more than a line nearly every match clears. Unknown usual rate: yes (nothing to judge by)."""
+
+    return (o.market, o.selection) not in rates or team_edge(rates, o.market, o.selection, o.probability) >= MIN_TEAM_EDGE
 
 
 def _wanted(o: Outcome, markets: tuple[str, ...], whole_catalog: bool) -> bool:
@@ -1047,7 +1128,7 @@ def select_legs_by_confidence(
     pool = _build_random_pool(
         db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, days_ahead=days_ahead,
         date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids, exclude_legs=exclude_legs,
-        whole_catalog=whole_catalog,
+        whole_catalog=whole_catalog, team_driven=True,
     )
     candidates = [max(legs, key=lambda leg: leg.model_probability) for legs in pool.values()]
     # Whole catalog (no market chosen): every leg a different market, each
@@ -1055,15 +1136,21 @@ def select_legs_by_confidence(
     distinct = whole_catalog and not markets
     cap = 1 if distinct else _per_market_cap(max_legs, markets)
 
-    # Safest first, one leg per match, at most `cap` legs per market. The
+    # Best supported first -- the model's probability plus how far the teams lift it above that line's usual
+    # rate (see team_edge) -- one leg per match, at most `cap` legs per market. The
     # jitter term only ever reorders legs within MAX_USER_JITTER of each
     # other -- see _user_jitter -- so this stays "safest first" in
     # substance while letting two members land on different legs among
     # ones that were already close to tied.
+    rates = typical_rates(db)
     options = sorted(
         (leg for legs in pool.values() for leg in legs),
         key=lambda leg: (
-            -(leg.model_probability + _user_jitter(user_salt, leg.match_id, leg.market, leg.selection)),
+            -(
+                leg.model_probability
+                + EDGE_WEIGHT * team_edge(rates, leg.market, leg.selection, leg.model_probability)
+                + _user_jitter(user_salt, leg.match_id, leg.market, leg.selection)
+            ),
             leg.kickoff, leg.match_id, leg.market,
         ),
     )
@@ -1099,8 +1186,8 @@ def select_legs_by_confidence(
             )
         else:
             warnings.append(
-                f"{len(candidates)} matches qualify -- showing the {len(chosen)} safest by model probability, "
-                f"with no more than {cap} legs from any one market."
+                f"{len(candidates)} matches qualify -- showing the {len(chosen)} best supported by model "
+                f"probability and by what the teams add to it, with no more than {cap} legs from any one market."
             )
     if chosen:
         drop = 1.0 - combined_probability
@@ -1293,6 +1380,7 @@ def _build_random_pool(
     exclude_match_ids: frozenset[int] = frozenset(),
     exclude_legs: frozenset[tuple[int, str]] = frozenset(),
     whole_catalog: bool = False,
+    team_driven: bool = False,
 ) -> dict[int, list[Leg]]:
     """Like build_confidence_candidates, but keyed by match_id with every
     qualifying *market* kept, not collapsed to the single strongest one.
@@ -1360,12 +1448,17 @@ def _build_random_pool(
     # See _wanted: chosen markets, else the whole catalog or DEFAULT_MARKETS.
 
     calibration = LegCalibration.load(db)
+    # With no market chosen, only legs the teams justify: a line nearly every match clears (Over 0.5,
+    # Under 4.5) is dropped. A market the member chose is never second-guessed.
+    # Only for what a member generates (``team_driven``): the band-defined risk slips and random picks the
+    # scheduled scripts build for the AI Picks page keep their own rules.
+    rates = typical_rates(db) if team_driven and not markets else {}
     pool: dict[int, list[Leg]] = {}
     for match_id, prediction in latest_prediction.items():
         match = by_id[match_id]
         outcomes = [
             o for o in _honest_outcomes(prediction, calibration)
-            if o.probability >= min_probability and _wanted(o, markets, whole_catalog)
+            if o.probability >= min_probability and _wanted(o, markets, whole_catalog) and _team_driven(o, rates)
         ]
         if not outcomes:
             continue
@@ -1416,6 +1509,7 @@ def select_random_legs(
     exclude_legs: frozenset[tuple[int, str]] = frozenset(),
     rng: random.Random | None = None,
     whole_catalog: bool = False,
+    team_driven: bool = False,
 ) -> ConfidencePick:
     """select_legs_by_confidence's random sibling: the same qualifying
     matches (_build_random_pool -- one *match* per leg, a wanted market,
@@ -1438,7 +1532,7 @@ def select_random_legs(
     pool = _build_random_pool(
         db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, days_ahead=days_ahead,
         date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids, exclude_legs=exclude_legs,
-        whole_catalog=whole_catalog,
+        whole_catalog=whole_catalog, team_driven=team_driven,
     )
 
     if not pool:
@@ -1690,11 +1784,16 @@ def select_legs_accumulator(
         date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids, exclude_legs=exclude_legs,
     )
 
+    rates = typical_rates(db)
+
     def distance(leg: Leg) -> float:
         aim = target - STRONGER_SIDE_DISCOUNT if leg.market in BACKS_THE_STRONGER_SIDE else target
+        # Nearer the middle of the band is better, and so is a game where the teams lift the bet above what
+        # that bet usually is (a likely goals bet because both sides score freely, not merely a typical match).
+        edge = max(0.0, team_edge(rates, leg.market, leg.selection, leg.model_probability))
         return abs(leg.model_probability - aim) + abs(
             _user_jitter(user_salt, leg.match_id, leg.market, leg.selection)
-        )
+        ) - ACCUMULATOR_EDGE_BONUS * edge
 
     # The teams: which side of each game is the weaker one, from the match's own
     # Match Result probabilities. A side's "to score" bet is for the weaker

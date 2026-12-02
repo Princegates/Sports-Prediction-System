@@ -248,6 +248,7 @@ def suggest_random(
         max_legs=max_legs,
         markets=tuple(payload.markets),
         whole_catalog=not payload.markets,
+        team_driven=True,
         leagues=_ai_picks_leagues(tuple(payload.leagues)),
         days_ahead=payload.days_ahead,
         date_from=payload.date_from,

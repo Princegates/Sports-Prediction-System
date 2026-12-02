@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 from app.assistant import llm, retrieval, slip_request
 from app.assistant.agent import _PERCENT, _numbers, unverified_percentages
 from app.assistant.engine import LLM_USAGE_KIND, llm_quota_left
+from app.betcode import selection as pick_selection
 from app.db.models import AssistantUsage, Match, PickExplanation, Prediction
 from app.outcomes.registry import outcomes_from_prediction
 from app.timeutil import utcnow
@@ -55,7 +56,7 @@ _DECIMAL = re.compile(r"(?<![\d.])(\d+\.\d+)(?![\d.])")
 SYSTEM_PROMPT = """You explain one football prediction to a member of a prediction platform, in plain English.
 
 You are given a fact sheet as JSON. Write exactly two sentences, at most 60 words in all:
-- Sentence 1: why the model rates this pick as it does, using the one or two facts that matter most for THIS market.
+- Sentence 1: why the model rates this pick as it does, using the one or two facts that matter most for THIS market. If "usual_for_any_match_pct" is given, say how far above (or below) an ordinary match this is -- that gap is what these two teams add.
 - Sentence 2: what works against it (a factor or the other side's form that points the other way), or, if nothing does, how sure the model is (its confidence and data quality).
 
 Rules:
@@ -109,12 +110,17 @@ def facts_for(db: Session, match: Match, prediction: Prediction, market: str, se
 
     as_of = min(utcnow(), match.date)
     explanation = prediction.explanation or {}
+    usual = pick_selection.typical_rates(db).get((market, selection))
     facts: dict = {
         "match": {
             "home_team": match.home_team.name, "away_team": match.away_team.name,
             "league": match.league, "date": match.date.date().isoformat(),
         },
-        "pick": {"market": market, "selection": selection, "model_probability_pct": _pct(outcome.probability)},
+        "pick": {
+            "market": market, "selection": selection, "model_probability_pct": _pct(outcome.probability),
+            # What this bet is for an ordinary match: the gap is what the teams add (or take away).
+            **({"usual_for_any_match_pct": _pct(usual)} if usual is not None else {}),
+        },
         "model": {
             "confidence": prediction.confidence,
             "data_quality_pct": _pct(prediction.data_quality_score),

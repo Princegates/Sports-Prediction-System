@@ -572,7 +572,7 @@ def test_confidence_selection_with_no_qualifying_match_warns_plainly(db_session)
 def test_confidence_selection_notes_when_more_candidates_exist_than_the_cap(db_session, three_matches):
     pick = select_legs_by_confidence(db_session, min_probability=0.5, max_legs=1)
     assert len(pick.legs) == 1
-    assert any("safest" in w.lower() for w in pick.warnings)
+    assert any("best supported" in w.lower() for w in pick.warnings)
 
 
 def test_confidence_selection_warns_about_the_stacking_cost(db_session, three_matches):
