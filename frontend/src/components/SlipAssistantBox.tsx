@@ -106,7 +106,7 @@ export function SlipAssistantBox({
   const chips = hasSlip ? FOLLOW_UPS : examples;
 
   return (
-    <div className="card card-pad slip-assistant" style={{ marginBottom: 20 }}>
+    <div className="card card-pad slip-assistant" data-tour="slip-assistant" style={{ marginBottom: 20 }}>
       <div className="meta" style={{ marginBottom: 10 }}>
         {hasSlip ? "Change this slip, or describe a new one" : "Describe your slip"}
       </div>

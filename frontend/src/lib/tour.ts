@@ -177,7 +177,7 @@ export const TOUR_STEPS: TourStep[] = [
       "Tap Low, Medium or High risk to fill in the settings for you. Or set them yourself.",
       "“Mixed accumulator” builds a long slip in one tap: up to 16 short-priced games (you can raise it to 30), one bet per game, matched to the game. Favourites get 1UP or 2UP (paid early if they go ahead), open games get goals, and the weaker team gets a “to score” bet. It uses the kinds of bets you ticked, or its own mix if you ticked none.",
       "Choose the leagues, the days to look at, how many games you want (up to 30), and the lowest chance you will accept (like 65% or more).",
-      "Choose no kinds of bets and every game gets a different kind, with nothing repeated. We leave out bets that are almost certain but pay very little.",
+      "Choose no kinds of bets and every game gets a different kind, with nothing repeated. All the goals lines (Over 1.5, Under 4.5 and so on) count as one kind, so you never get a slip of only goals. We leave out bets that are almost certain but pay very little.",
       "The weaker team gets the advantage in every slip we make.",
       "If your settings make a long shot, Guda pops up to warn you. It only warns. You are still free to go ahead.",
       "Look over the games we found. Remove any you don't like.",
@@ -186,6 +186,25 @@ export const TOUR_STEPS: TourStep[] = [
     ],
     tryIt: "Tap the glowing button, then try “Low risk”.",
     target: ["nav-generate"],
+  },
+  {
+    id: "describe",
+    icon: "generate",
+    title: "Describe your slip: just type it",
+    body: "On the AI Generation page, type what you want in your own words and we set the slip up for you.",
+    points: [
+      "Try “10 safe games from the Premier League on Saturday” or “Arsenal and Chelsea games this week, double chance”. Tap an example under the box to start.",
+      "Want a total price? Type “20 odds slip” (any number you like). We build it from the latest bookmaker prices we have stored, so it lands close to your number. Your betting site sets its own price when you get the code, so it can differ a little. If we don't have prices for enough games, we tell you how close we got.",
+      "Leave things out: “no draws”, “no under 4.5 goals”. A chip shows what is left out. Tap it to bring it back.",
+      "Change the slip on screen: “make it safer”, “a bit riskier”, “remove Arsenal”, “only La Liga”. “Another one” gives different games.",
+      "“Add 3 more games” keeps the games you have and adds three new ones.",
+      "Write it your way, even with spelling mistakes, or in French, Spanish, Portuguese or Pidgin.",
+      "It only reads your request. The games are always picked from our own numbers, and it can't promise a win.",
+    ],
+    tryIt: "Tap the glowing box, tap an example, and press “Build it”.",
+    tryItElse: "Open AI Generation and look for the “Describe your slip” box at the top.",
+    target: ["slip-assistant"],
+    route: "/app/betcodes",
   },
   {
     id: "live",
@@ -279,8 +298,9 @@ export const TOUR_STEPS: TourStep[] = [
 ];
 
 /** Bump to bring the tour back for people who had switched it off. 2: the
- * revised tour (Random select, My picks, glass look, Guda's warnings). */
-const TOUR_VERSION = 2;
+ * revised tour (Random select, My picks, glass look, Guda's warnings). 3: "Describe your slip" (odds slips,
+ * leaving picks out, adding more games). */
+const TOUR_VERSION = 3;
 
 const optOutKey = (userId: number) => `tour_optout_v${TOUR_VERSION}_${userId}`;
 const sessionKey = (userId: number) => `tour_session_v${TOUR_VERSION}_${userId}`;
