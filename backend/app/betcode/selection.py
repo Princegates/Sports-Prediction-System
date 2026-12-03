@@ -966,6 +966,8 @@ class ConfidencePick:
     combined_probability: float
     candidates_considered: int
     warnings: list[str] = field(default_factory=list)
+    # Only set by select_legs_near_odds: the product of the legs' real stored prices.
+    combined_odds: float | None = None
 
 
 def _match_window(
@@ -1894,3 +1896,109 @@ def risk_tier(combined_probability: float) -> str:
     if combined_probability >= 0.2:
         return "medium"
     return "high"
+
+
+# A slip asked for "at about N odds" is accepted anywhere in this band around N.
+ODDS_BAND_BELOW = 0.92
+ODDS_BAND_ABOVE = 1.15
+ODDS_TARGET_DEFAULT_LEGS = 12
+ODDS_TARGET_MAX = 1000.0
+
+
+def select_legs_near_odds(
+    db: Session,
+    *,
+    target_odds: float,
+    min_probability: float = DEFAULT_MIN_PROBABILITY,
+    max_legs: int = ODDS_TARGET_DEFAULT_LEGS,
+    markets: tuple[str, ...] = (),
+    leagues: tuple[str, ...] = (),
+    league: str | None = None,
+    teams: tuple[str, ...] = (),
+    days_ahead: int = DEFAULT_DAYS_AHEAD,
+    date_from: dt.date | None = None,
+    date_to: dt.date | None = None,
+    exclude_match_ids: frozenset[int] = frozenset(),
+    exclude_legs: frozenset[tuple[int, str]] = frozenset(),
+    user_salt: int | None = None,
+    whole_catalog: bool = False,
+) -> ConfidencePick:
+    """A slip whose combined price lands near ``target_odds`` ("a 20 odds slip"), built only from legs that have a
+    real stored bookmaker price -- no price is ever estimated, so a game nobody has quoted is not a candidate.
+
+    Safest first: legs are added best-supported first (one per game) until one more leg can close the slip inside
+    the band (``ODDS_BAND_BELOW`` to ``ODDS_BAND_ABOVE`` times the target); of the legs that can, the likeliest
+    one is used. When the prices on offer can't reach the band, the closest slip is returned with a warning that
+    says how far it got, never presented as if it met the target.
+    """
+
+    warnings: list[str] = []
+    if not 1.0 < target_odds <= ODDS_TARGET_MAX:
+        return ConfidencePick(
+            legs=[], combined_probability=1.0, candidates_considered=0, combined_odds=1.0,
+            warnings=[f"Target odds must be between 1 and {ODDS_TARGET_MAX:g}."],
+        )
+
+    pool = _build_random_pool(
+        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, teams=teams,
+        days_ahead=days_ahead, date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids,
+        exclude_legs=exclude_legs, whole_catalog=whole_catalog, team_driven=True,
+    )
+    prices = _latest_odds(db, list(pool), None)
+    best_per_match: dict[int, Leg] = {}
+    for match_id, legs in pool.items():
+        priced = [
+            dataclasses.replace(leg, decimal_odds=prices[(leg.match_id, leg.market, leg.selection)][0],
+                                priced_by=prices[(leg.match_id, leg.market, leg.selection)][1])
+            for leg in legs
+            if (leg.match_id, leg.market, leg.selection) in prices
+            and prices[(leg.match_id, leg.market, leg.selection)][0] > 1.0
+        ]
+        if priced:
+            best_per_match[match_id] = max(priced, key=lambda leg: leg.model_probability)
+    remaining = sorted(
+        best_per_match.values(),
+        key=lambda leg: (-(leg.model_probability + _user_jitter(user_salt, leg.match_id, leg.market, leg.selection)),
+                         leg.kickoff, leg.match_id, leg.market),
+    )
+    considered = len(remaining)
+    if not remaining:
+        warnings.append(
+            f"None of the games in this window both meet {min_probability:.0%} and have a stored bookmaker price, "
+            "so a slip can't be built to a target price. Widen the dates or leagues, lower the accuracy, or "
+            "capture odds for these leagues first (Settings -> Data sources)."
+        )
+        return ConfidencePick(legs=[], combined_probability=1.0, candidates_considered=0, combined_odds=1.0,
+                              warnings=warnings)
+
+    low, high = target_odds * ODDS_BAND_BELOW, target_odds * ODDS_BAND_ABOVE
+    chosen: list[Leg] = []
+    product = 1.0
+    while len(chosen) < max_legs and remaining:
+        closers = [leg for leg in remaining if low <= product * leg.decimal_odds <= high]
+        if closers:
+            # Of the legs that finish the slip in the band, the one that lands closest to the target
+            # among the likelier half -- the first (likeliest) is taken unless another is clearly closer.
+            closer = min(closers[: max(1, len(closers) // 2)], key=lambda leg: abs(product * leg.decimal_odds - target_odds))
+            chosen.append(closer)
+            product *= closer.decimal_odds
+            break
+        nxt = next((leg for leg in remaining if product * leg.decimal_odds <= high), None)
+        if nxt is None:
+            break
+        chosen.append(nxt)
+        remaining.remove(nxt)
+        product *= nxt.decimal_odds
+
+    probability = 1.0
+    for leg in chosen:
+        probability *= leg.model_probability
+    if product < low:
+        warnings.append(
+            f"The prices on offer only reached {product:.2f} odds with {len(chosen)} game(s), short of {target_odds:g}. "
+            "Raise the leg limit, widen the dates or leagues, or lower the accuracy for more to choose from."
+        )
+    return ConfidencePick(
+        legs=chosen, combined_probability=probability, candidates_considered=considered,
+        warnings=warnings, combined_odds=product if chosen else 1.0,
+    )

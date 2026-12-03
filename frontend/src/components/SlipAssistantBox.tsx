@@ -5,6 +5,7 @@ import type { SlipAssistantCurrent, SlipAssistantResult } from "../types";
 const EXAMPLES = [
   "12 safe goals games from the Premier League on Saturday",
   "Arsenal and Chelsea games this week, double chance",
+  "A 20 odds slip",
   "A long mixed accumulator, 20 games, this weekend",
 ];
 

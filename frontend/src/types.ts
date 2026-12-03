@@ -802,6 +802,8 @@ export interface OutcomesResponse {
 export interface SuggestCriteria {
   min_probability?: number | null;
   max_legs?: number | null;
+  /** Build a slip priced near this total ("20 odds"), from games with a real stored bookmaker price. */
+  target_odds?: number | null;
   markets: string[];
   /** Empty = every league this deployment has data for; non-empty = any
    * one of these (a match only has one league, so this is a union). */
@@ -869,6 +871,9 @@ export interface SuggestedLeg {
   market: string;
   selection: string;
   model_probability: number;
+  /** Only on a slip asked for by target odds: the real stored bookmaker price this leg was counted at. */
+  decimal_odds?: number | null;
+  priced_by?: string | null;
 }
 
 /** Shared response shape for /suggest and /resolve -- neither prices
@@ -879,6 +884,8 @@ export interface SuggestedPicks {
   combined_probability: number;
   candidates_considered: number;
   warnings: string[];
+  /** Only for a slip asked for by target odds: the legs' stored prices multiplied together. */
+  combined_odds?: number | null;
 }
 
 /** A betting site a slip can be turned into a booking code for. */
@@ -1054,6 +1061,8 @@ export interface SlipAssistantResult {
   criteria: {
     max_legs: number | null;
     min_probability: number | null;
+    /** The whole slip's price the member asked for ("20 odds slip"). */
+    target_odds: number | null;
     markets: string[];
     leagues: string[];
     teams: string[];
@@ -1070,6 +1079,7 @@ export interface SlipAssistantResult {
 export interface SlipAssistantCurrent {
   max_legs: number;
   min_probability: number;
+  target_odds?: number | null;
   markets: string[];
   leagues: string[];
   teams: string[];

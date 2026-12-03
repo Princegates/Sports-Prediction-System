@@ -226,6 +226,9 @@ export function BetCodes() {
   // probability contest. Only meaningful with a non-empty `markets`.
   const [featureAllMarkets, setFeatureAllMarkets] = useState(false);
   const [minProbability, setMinProbability] = useState(0.65);
+  // Set by the describe-your-slip box ("20 odds slip"): build to this total price, from stored bookmaker prices.
+  // Any fresh run from the form, a preset or Random takes it off again.
+  const [targetOdds, setTargetOdds] = useState<number | null>(null);
   const [daysAhead, setDaysAhead] = useState(7);
   // Which leagues to search -- initialized from the top bar's single-league
   // context (so this page starts scoped the same way it always has), but
@@ -368,6 +371,9 @@ export function BetCodes() {
 
   const editedLegs = preview ? preview.legs.filter((l) => !removedLegKeys.has(legKey(l))) : [];
   const editedCombinedProbability = editedLegs.reduce((acc, l) => acc * l.model_probability, 1);
+  // A slip built to a target price carries each game's stored price; removing a game changes the total.
+  const pricedPreview = preview?.combined_odds != null && editedLegs.every((l) => l.decimal_odds != null);
+  const editedCombinedOdds = pricedPreview ? editedLegs.reduce((acc, l) => acc * (l.decimal_odds ?? 1), 1) : null;
 
   useEffect(() => {
     if (user?.role !== "superadmin") return;
@@ -400,6 +406,7 @@ export function BetCodes() {
       max_legs: maxLegs,
       markets,
       min_probability: minProbability,
+      target_odds: targetOdds ?? undefined,
       leagues: selectedLeagues,
       teams,
       days_ahead: daysAhead,
@@ -479,7 +486,12 @@ export function BetCodes() {
   function handlePreview(exclude: ExcludedLeg[] = []) {
     setFromExternalPicks(false);
     setLastRunWasRandom(false);
-    return runPreview(() => suggestPicks(criteria({ exclude_legs: exclude })), exclude.length === 0);
+    const fresh = exclude.length === 0;
+    if (fresh) setTargetOdds(null); // a Refresh keeps the price asked for; a new Generate starts from the form
+    return runPreview(
+      () => suggestPicks(criteria({ exclude_legs: exclude, ...(fresh ? { target_odds: undefined } : {}) })),
+      fresh,
+    );
   }
 
   // Fills in the preset's values (so the form reflects what actually ran,
@@ -500,12 +512,14 @@ export function BetCodes() {
     setMarkets(presetMarkets);
     setFeatureAllMarkets(false);
     setActiveRisk(risk);
+    setTargetOdds(null);
     setFromExternalPicks(false);
     setLastRunWasRandom(false);
     return runPreview(
       () =>
         suggestPicks(
           criteria({
+            target_odds: undefined,
             max_legs: presetLegs, min_probability: presetFloor, markets: presetMarkets,
             feature_all_markets: false, exclude_legs: exclude, style: p.style,
           }),
@@ -527,6 +541,8 @@ export function BetCodes() {
     const c = result.criteria;
     const refine = result.intent === "refine";
     const accumulator = c.style === "accumulator";
+    const odds = c.target_odds ?? null;
+    // A price target decides how many games it takes: only a number of games the member also gave is a limit.
     const legs = c.max_legs ?? (accumulator ? RISK_PRESETS.mixed.maxLegs : DEFAULT_MAX_LEGS);
     const floor = c.min_probability ?? (accumulator ? RISK_PRESETS.mixed.minProbability : 0.65);
     // A refinement carries the full settings (so no leagues means the member cleared them); a new request that
@@ -545,13 +561,15 @@ export function BetCodes() {
     setDaysAhead(days);
     // The span is only honoured while the date controls stay as set here (see dayKey).
     setAssistantRange(span ? { ...span, key: `${oneDay ?? ""}|${days}` } : null);
-    setActiveRisk(accumulator ? "mixed" : null);
+    setTargetOdds(odds);
+    setActiveRisk(accumulator && !odds ? "mixed" : null);
     setFromExternalPicks(false);
     setLastRunWasRandom(false);
     return runPreview(
       () =>
         suggestPicks({
-          max_legs: legs, min_probability: floor, markets: c.markets, leagues, teams: c.teams,
+          max_legs: odds && c.max_legs == null ? undefined : legs, target_odds: odds,
+          min_probability: floor, markets: c.markets, leagues, teams: c.teams,
           days_ahead: days, date_from: span ? span.from : oneDay, date_to: span ? span.to : oneDay,
           feature_all_markets: false, style: accumulator ? "accumulator" : undefined,
         }),
@@ -565,6 +583,7 @@ export function BetCodes() {
     return {
       max_legs: maxLegs,
       min_probability: minProbability,
+      target_odds: targetOdds,
       markets,
       leagues: selectedLeagues,
       teams,
@@ -580,6 +599,7 @@ export function BetCodes() {
   // `exclude`: see handlePreview above.
   function runRandomSlip(exclude: ExcludedLeg[] = []) {
     setActiveRisk(null);
+    setTargetOdds(null);
     setFromExternalPicks(false);
     setLastRunWasRandom(true);
     return runPreview(
@@ -785,9 +805,10 @@ export function BetCodes() {
       <p className="setting-note" style={{ marginBottom: 16 }}>
         Every game here is chosen by how likely our model thinks it is to win, not by a bookmaker's price.
         Adding games multiplies the risk: three games that are each 70% likely have only about a 34% chance
-        of all three winning. Build as many slips as you like. Nothing here is priced. Pick a betting site
-        under the slip to get a booking code -- that is the step with a daily limit. The site books the
-        slip at its own odds. Or copy the selections and add them yourself.
+        of all three winning. Build as many slips as you like. Slips are not priced, unless you ask for a total
+        price (like "20 odds slip"): then each game is counted at the latest bookmaker price we have stored.
+        Pick a betting site under the slip to get a booking code -- that is the step with a daily limit. The
+        site books the slip at its own odds. Or copy the selections and add them yourself.
       </p>
 
       {codesLeft === 0 && !preview && (
@@ -1160,6 +1181,14 @@ export function BetCodes() {
               </button>
             </p>
           )}
+          {pricedPreview && editedCombinedOdds != null && (
+            <p className="setting-note" style={{ marginBottom: 12 }}>
+              <strong>About {editedCombinedOdds.toFixed(2)} odds</strong>
+              {targetOdds ? ` (you asked for ${targetOdds})` : ""}, counted from the latest bookmaker prices we have
+              stored for each game. Your betting site sets its own price when the code is made, so it can differ a
+              little.
+            </p>
+          )}
           <ResultRiskNotice legCount={editedLegs.length} probability={editedCombinedProbability} />
           <div className="section-header" style={{ marginBottom: 12 }}>
             <h3 style={{ margin: 0 }}>
@@ -1217,6 +1246,7 @@ export function BetCodes() {
                     <th>Market</th>
                     <th>Selection</th>
                     <th>Probability</th>
+                    {pricedPreview && <th>Odds</th>}
                     <th>Kickoff</th>
                     <th></th>
                   </tr>
@@ -1250,6 +1280,11 @@ export function BetCodes() {
                         <strong>{leg.selection}</strong>
                       </td>
                       <td className="tabular-nums" data-label="Probability">{(leg.model_probability * 100).toFixed(0)}%</td>
+                      {pricedPreview && (
+                        <td className="tabular-nums" data-label="Odds">
+                          {leg.decimal_odds != null ? leg.decimal_odds.toFixed(2) : ""}
+                        </td>
+                      )}
                       <td className="sub" data-label="Kickoff">
                         {new Date(leg.kickoff).toLocaleString(undefined, {
                           month: "short",

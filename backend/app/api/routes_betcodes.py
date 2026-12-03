@@ -17,6 +17,7 @@ import datetime as dt
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
@@ -29,6 +30,8 @@ from app.api.schemas import (
     MessageOut,
     MyBookingSlipOut,
     PickedLegOut,
+    PricedLegOut,
+    PricedSuggestedPicksOut,
     PicksBookingIn,
     PicksBookingOut,
     RenameSavedSelectionIn,
@@ -57,6 +60,7 @@ from app.betcode.selection import (
     resolve_legs_unpriced,
     select_legs_accumulator,
     select_legs_by_confidence,
+    select_legs_near_odds,
     select_legs_featuring_every_market,
     select_random_legs,
 )
@@ -149,7 +153,7 @@ def ai_generation_quota_status(
 @router.post("/suggest", response_model=SuggestedPicksOut)
 def suggest(
     payload: SuggestCriteriaIn, db: Session = Depends(get_db), user: User = Depends(require_active_access)
-) -> SuggestedPicksOut:
+) -> SuggestedPicksOut | JSONResponse:
     enforce_key(f"betcodes-search:{user.id}", SEARCHES_PER_MINUTE, 60.0)
     common = dict(
         min_probability=payload.min_probability if payload.min_probability is not None else 0.65,
@@ -163,7 +167,15 @@ def suggest(
         exclude_legs=frozenset((leg.match_id, leg.market) for leg in payload.exclude_legs),
         user_salt=user.id,
     )
-    if payload.style == "accumulator":
+    if payload.target_odds:
+        odds_args = {k: v for k, v in common.items() if k != "max_legs"}
+        if payload.max_legs is not None:
+            odds_args["max_legs"] = payload.max_legs
+        pick = select_legs_near_odds(
+            db, target_odds=payload.target_odds, markets=tuple(payload.markets), whole_catalog=not payload.markets,
+            **odds_args,
+        )
+    elif payload.style == "accumulator":
         accumulator = {k: v for k, v in common.items() if k != "min_probability"}
         pick: ConfidencePick = select_legs_accumulator(
             db, markets=tuple(payload.markets) or ACCUMULATOR_MARKETS,
@@ -180,8 +192,22 @@ def suggest(
     activity.record(db, user, "ai_generation.search", {
         "legs": len(pick.legs), "max_legs": common["max_legs"], "style": payload.style or "standard",
         "markets": ", ".join(payload.markets[:6]) or "all (no market chosen)",
+        **({"target_odds": payload.target_odds} if payload.target_odds else {}),
         "leagues": ", ".join(payload.leagues[:5]) or "default leagues",
     })
+    if payload.target_odds and pick.combined_odds is not None:
+        # A slip built to a price carries each game's stored price; an ordinary one never does.
+        priced = PricedSuggestedPicksOut(
+            legs=[
+                PricedLegOut(
+                    **leg_out.model_dump(), decimal_odds=leg.decimal_odds or 0.0, priced_by=leg.priced_by or "",
+                )
+                for leg, leg_out in zip(pick.legs, _picked_legs_to_out(pick.legs))
+            ],
+            combined_probability=pick.combined_probability, candidates_considered=pick.candidates_considered,
+            warnings=pick.warnings, combined_odds=pick.combined_odds,
+        )
+        return JSONResponse(priced.model_dump(mode="json"))
     return SuggestedPicksOut(
         legs=_picked_legs_to_out(pick.legs),
         combined_probability=pick.combined_probability,
@@ -233,6 +259,7 @@ def slip_assistant(
         summary=result.summary,
         criteria=SlipRequestCriteriaOut(
             max_legs=c.get("max_legs"), min_probability=c.get("min_probability"),
+            target_odds=c.get("target_odds"),
             markets=c.get("markets", []), leagues=c.get("leagues", []), teams=c.get("teams", []),
             date_from=dt.date.fromisoformat(c["date_from"]) if c.get("date_from") else None,
             date_to=dt.date.fromisoformat(c["date_to"]) if c.get("date_to") else None,

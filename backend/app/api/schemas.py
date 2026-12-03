@@ -1059,6 +1059,9 @@ class SuggestCriteriaIn(BaseModel):
 
     min_probability: float | None = None
     max_legs: int | None = None
+    # A slip priced near this total ("20 odds"), built only from games with a real stored bookmaker price.
+    # Leave blank for the usual slip, which is priced by the betting site when it is booked.
+    target_odds: float | None = Field(default=None, gt=1.0, le=1000.0)
     markets: list[str] = []
     # Empty = every league this deployment has data for; non-empty = any one
     # of these (a match only has one league, so this is a union, not an
@@ -1119,6 +1122,7 @@ class SlipRequestCriteriaIn(BaseModel):
 
     max_legs: int | None = None
     min_probability: float | None = None
+    target_odds: float | None = None
     markets: list[str] = Field(default_factory=list, max_length=20)
     leagues: list[str] = Field(default_factory=list, max_length=20)
     teams: list[str] = Field(default_factory=list, max_length=8)
@@ -1146,6 +1150,8 @@ class SlipRequestCriteriaOut(BaseModel):
 
     max_legs: int | None = None
     min_probability: float | None = None
+    # The whole slip's price the member asked for ("20 odds slip"); the page sends it to /suggest.
+    target_odds: float | None = None
     markets: list[str] = []
     leagues: list[str] = []
     teams: list[str] = []
@@ -1313,6 +1319,22 @@ class SuggestedPicksOut(BaseModel):
     combined_probability: float
     candidates_considered: int
     warnings: list[str]
+
+
+class PricedLegOut(PickedLegOut):
+    """A leg of a slip asked for by target odds: the real stored bookmaker price it was counted at, and whose it is.
+    Never an estimate."""
+
+    decimal_odds: float
+    priced_by: str
+
+
+class PricedSuggestedPicksOut(SuggestedPicksOut):
+    """POST /suggest with ``target_odds`` answers with this: the same preview, plus each leg's stored price and
+    the legs' prices multiplied together. An ordinary /suggest answer has no price fields at all."""
+
+    legs: list[PricedLegOut]  # type: ignore[assignment]
+    combined_odds: float
 
 
 class MyBookingSlipOut(BaseModel):

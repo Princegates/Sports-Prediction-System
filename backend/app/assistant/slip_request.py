@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 
 MAX_REQUEST_LENGTH = 400
 MAX_LEGS = 30
+MIN_TARGET_ODDS, MAX_TARGET_ODDS = 1.5, 1000.0
 MIN_FLOOR, MAX_FLOOR = 0.50, 0.95
 MAX_DAYS_AHEAD = 14
 MAX_MARKETS = 12
@@ -127,8 +128,17 @@ def _examples() -> str:
 "hello" / "who will win the world cup" / "thanks!"
 {"intent":"other","reply":"I build slips from our model's numbers. Try: \"10 likely goals games from the Premier League on Saturday\"."}
 
-"guarantee me a win with 5 odds" (can't)
-{"intent":"other","reply":"I can't promise a win or set odds -- every game is a model estimate. I can build a slip of the likeliest games though: tell me how many and which leagues.","ignored":["a guaranteed win / target odds"]}"""
+"20 odds slip" / "give me a 20x slip" / "odds of about 20"
+{"intent":"build","target_odds":20,"summary":"A slip priced at about 20 odds, from the likeliest games"}
+
+"a 50 odds slip from the premier league on saturday"
+{"intent":"build","target_odds":50,"leagues":["English Premier League"],"date_from":"<the coming Saturday>","date_to":"<the coming Saturday>","summary":"A slip at about 50 odds from the Premier League on Saturday"}
+
+"make it 10 odds" (current settings on screen)
+{"intent":"refine","target_odds":10,"summary":"Now aimed at about 10 odds"}
+
+"guarantee me a win with 5 odds"
+{"intent":"build","target_odds":5,"summary":"A slip at about 5 odds (no win is guaranteed: every game is a model estimate)","ignored":["a guaranteed win"]}"""
 
 
 def _system_prompt(db: Session, today: dt.date, current: dict | None = None) -> str:
@@ -153,9 +163,10 @@ Reply with ONE JSON object and nothing else. Keys (omit one, or use null, when t
 - "teams": up to {MAX_TEAMS} team names in their common full English form ("Man U" -> "Manchester United", "Spurs" -> "Tottenham Hotspur", "Barca" -> "Barcelona"). The builder keeps only games involving these teams. Only when they ask for specific teams.
 - "date_from" and "date_to": "YYYY-MM-DD", a single day (both the same) or a span. Today up to {MAX_DAYS_AHEAD} days ahead only. "today"/"tonight" -> today; "tomorrow"; "Saturday"; "this weekend" -> the coming Saturday to Sunday; "midweek" -> Tuesday to Thursday; "next week" -> next Monday to Sunday; "next 3 days" -> today to today+2.
 - "days_ahead": integer 1-{MAX_DAYS_AHEAD}, only for a loose span from now ("this week" -> 7) when dates would be false precision.
+- "target_odds": number 1.5-1000, the TOTAL price of the whole slip they want ("20 odds slip", "20x", "odds of 50", "something that pays 10 times"). The builder then chooses as many of the likeliest games as it takes to land near it, so do NOT set "max_legs" unless they also say how many games. Never for a single game's price.
 - "style": "accumulator" for a long mixed slip of many short, likely legs ("acca", "accumulator", "mixed", "many games", 12 or more games), else omit.
 - "summary": one short sentence saying what you set ("12 games from the Premier League on Saturday, goals markets"). For "refine", say what changed.
-- "ignored": short strings for anything asked that this can't do (a price/odds target, a stake, a guaranteed win, a named player). Never promise a win; every game is a model estimate.
+- "ignored": short strings for anything asked that this can't do (a stake, a guaranteed win, a named player, a price for one single game). Never promise a win; every game is a model estimate.
 
 For "refine": return the FULL settings that should now apply -- start from the current settings and apply the change. Use an empty list to clear markets, leagues or teams.
 Only these settings exist. If a message is a mix (a question plus a request), do the request.
@@ -340,6 +351,15 @@ def sanitise(raw: dict, db: Session, today: dt.date, current: dict | None = None
             floor = floor / 100 if floor > 1 else floor
             criteria["min_probability"] = round(max(MIN_FLOOR, min(MAX_FLOOR, floor)), 2)
 
+    if present("target_odds"):
+        odds = _num(raw.get("target_odds"))
+        if odds is not None and odds >= MIN_TARGET_ODDS:
+            criteria["target_odds"] = round(min(odds, MAX_TARGET_ODDS), 2)
+            if odds > MAX_TARGET_ODDS:
+                notes.append(f"Slips are limited to {MAX_TARGET_ODDS:g} odds.")
+        else:
+            criteria.pop("target_odds", None)  # "refine" with no target, or one too small to mean a slip price
+
     if "markets" in raw and isinstance(raw.get("markets"), list):
         markets: list[str] = []
         for item in raw["markets"][: MAX_MARKETS * 2]:
@@ -421,6 +441,9 @@ def _clean_current(current: dict | None, db: Session, today: dt.date) -> dict:
     floor = _num(current.get("min_probability"))
     if floor is not None:
         out["min_probability"] = round(max(MIN_FLOOR, min(MAX_FLOOR, floor)), 2)
+    odds = _num(current.get("target_odds"))
+    if odds is not None and odds >= MIN_TARGET_ODDS:
+        out["target_odds"] = round(min(odds, MAX_TARGET_ODDS), 2)
     markets = [m for m in (_match_name(x, market_names()) for x in (current.get("markets") or [])) if m]
     if markets:
         out["markets"] = list(dict.fromkeys(markets))[:MAX_MARKETS]
