@@ -37,7 +37,7 @@ import { useAuth } from "../lib/AuthContext";
 import { codesLeftOf, useAIGenerationQuota } from "../lib/aiQuota";
 import { useIsMobile } from "../lib/useIsMobile";
 import { takePendingSlip } from "../lib/pendingSlip";
-import type { AdminPick, BetCodePick, SlipAssistantResult, ExcludedLeg, MarketSummary, MatchSummary, PublicTeaserPick, SuggestCriteria, SuggestedLeg, SuggestedPicks } from "../types";
+import type { AdminPick, BetCodePick, SlipAssistantCurrent, SlipAssistantResult, ExcludedLeg, MarketSummary, MatchSummary, PublicTeaserPick, SuggestCriteria, SuggestedLeg, SuggestedPicks } from "../types";
 import { chanceLabel } from "../lib/odds";
 import { RISK_LABELS, riskOf, systemSlipTitle } from "../lib/risk";
 import { ResultRiskNotice, SettingsRiskNotice } from "../components/RiskNotice";
@@ -246,6 +246,13 @@ export function BetCodes() {
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [calendarMatches, setCalendarMatches] = useState<MatchSummary[]>([]);
+  // Set by the describe-your-slip box: only games involving these teams, and a span of days the form's single
+  // date picker can't show. The span applies only while the date controls are as the assistant left them
+  // (`key`), so touching either one hands the dates back to the form.
+  const [teams, setTeams] = useState<string[]>([]);
+  const [assistantRange, setAssistantRange] = useState<{ from: string; to: string; key: string } | null>(null);
+  const dayKey = `${selectedDate ?? ""}|${daysAhead}`;
+  const range = assistantRange && assistantRange.key === dayKey ? assistantRange : null;
   useEffect(() => {
     let cancelled = false;
     fetchMatchesForLeagues(selectedLeagues, { status: "SCHEDULED", days_ahead: CALENDAR_DAYS_AHEAD })
@@ -394,9 +401,10 @@ export function BetCodes() {
       markets,
       min_probability: minProbability,
       leagues: selectedLeagues,
+      teams,
       days_ahead: daysAhead,
-      date_from: selectedDate,
-      date_to: selectedDate,
+      date_from: range ? range.from : selectedDate,
+      date_to: range ? range.to : selectedDate,
       feature_all_markets: featureAllMarkets,
       style: activeRisk ? RISK_PRESETS[activeRisk].style : undefined,
       ...overrides,
@@ -513,32 +521,58 @@ export function BetCodes() {
   // except the leagues, which stay as the member set them. The slip itself is
   // then built by the normal search, which spends a run like any other.
   function runFromAssistant(result: SlipAssistantResult) {
+    // "Another one": the same settings still on screen, different games.
+    if (result.intent === "again") return handleRefresh();
+
     const c = result.criteria;
+    const refine = result.intent === "refine";
     const accumulator = c.style === "accumulator";
     const legs = c.max_legs ?? (accumulator ? RISK_PRESETS.mixed.maxLegs : DEFAULT_MAX_LEGS);
     const floor = c.min_probability ?? (accumulator ? RISK_PRESETS.mixed.minProbability : 0.65);
-    const leagues = c.leagues.length > 0 ? c.leagues : selectedLeagues;
+    // A refinement carries the full settings (so no leagues means the member cleared them); a new request that
+    // names none keeps the leagues they had picked.
+    const leagues = refine ? c.leagues : c.leagues.length > 0 ? c.leagues : selectedLeagues;
     const days = c.days_ahead ?? 7;
+    const oneDay = c.date_from && c.date_from === c.date_to ? c.date_from : null;
+    const span = c.date_from && c.date_to && c.date_from !== c.date_to ? { from: c.date_from, to: c.date_to } : null;
     setMaxLegs(legs);
     setMinProbability(floor);
     setMarkets(c.markets);
     setFeatureAllMarkets(false);
     setSelectedLeagues(leagues);
-    setSelectedDate(c.date);
+    setTeams(c.teams);
+    setSelectedDate(oneDay);
     setDaysAhead(days);
+    // The span is only honoured while the date controls stay as set here (see dayKey).
+    setAssistantRange(span ? { ...span, key: `${oneDay ?? ""}|${days}` } : null);
     setActiveRisk(accumulator ? "mixed" : null);
     setFromExternalPicks(false);
     setLastRunWasRandom(false);
     return runPreview(
       () =>
         suggestPicks({
-          max_legs: legs, min_probability: floor, markets: c.markets, leagues,
-          days_ahead: days, date_from: c.date, date_to: c.date,
+          max_legs: legs, min_probability: floor, markets: c.markets, leagues, teams: c.teams,
+          days_ahead: days, date_from: span ? span.from : oneDay, date_to: span ? span.to : oneDay,
           feature_all_markets: false, style: accumulator ? "accumulator" : undefined,
         }),
       true,
       "preset",
     );
+  }
+
+  // What is on screen now, sent with a follow-up so "make it safer" or "drop Arsenal" changes this slip.
+  function currentSettings(): SlipAssistantCurrent {
+    return {
+      max_legs: maxLegs,
+      min_probability: minProbability,
+      markets,
+      leagues: selectedLeagues,
+      teams,
+      date_from: range ? range.from : selectedDate,
+      date_to: range ? range.to : selectedDate,
+      days_ahead: daysAhead,
+      style: activeRisk && RISK_PRESETS[activeRisk].style ? "accumulator" : null,
+    };
   }
 
   // Not a risk preset -- a random 10-20 leg draw from the same candidate
@@ -551,7 +585,8 @@ export function BetCodes() {
     return runPreview(
       () =>
         suggestRandomPicks({
-          leagues: selectedLeagues, days_ahead: daysAhead, date_from: selectedDate, date_to: selectedDate,
+          leagues: selectedLeagues, teams, days_ahead: daysAhead,
+          date_from: range ? range.from : selectedDate, date_to: range ? range.to : selectedDate,
           exclude_legs: exclude,
         }),
       exclude.length === 0,
@@ -763,7 +798,28 @@ export function BetCodes() {
         </div>
       )}
 
-      <SlipAssistantBox busy={previewing} onResult={runFromAssistant} />
+      <SlipAssistantBox
+        busy={previewing}
+        hasSlip={preview !== null && preview.legs.length > 0}
+        getCurrent={currentSettings}
+        onResult={runFromAssistant}
+      />
+      {teams.length > 0 && (
+        <div className="filter-bar" style={{ marginBottom: 16 }} aria-label="Teams this slip is limited to">
+          <span className="meta">Only games with:</span>
+          {teams.map((t) => (
+            <button
+              key={t}
+              type="button"
+              className="filter-chip active"
+              title={`Stop limiting to ${t}`}
+              onClick={() => setTeams((prev) => prev.filter((x) => x !== t))}
+            >
+              {t} ✕
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="card card-pad" style={{ marginBottom: 20 }}>
         <div className="meta" style={{ marginBottom: 10 }}>

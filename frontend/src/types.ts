@@ -806,6 +806,8 @@ export interface SuggestCriteria {
   /** Empty = every league this deployment has data for; non-empty = any
    * one of these (a match only has one league, so this is a union). */
   leagues?: string[];
+  /** Only games involving one of these teams (exact names); empty or omitted = any team. */
+  teams?: string[];
   days_ahead: number;
   /** A calendar pick -- takes over from days_ahead when set. date_from
    * alone means that one day, not "from then on"; both together is a
@@ -850,6 +852,7 @@ export interface SuggestRandomCriteria {
   max_legs?: number;
   markets?: string[];
   leagues?: string[];
+  teams?: string[];
   days_ahead?: number;
   date_from?: string | null;
   date_to?: string | null;
@@ -1041,21 +1044,39 @@ export interface HubtelKeyCheck {
   merchant_account: string;
 }
 
-/** What the AI Generation "describe your slip" box read out of a request:
- * form settings only, already checked by the server. It never names a game. */
+/** What the AI Generation "describe your slip" box read out of a request: form settings only, already checked
+ * by the server. It never names a game. ``intent`` says what to do with it: build a new slip, refine the one on
+ * screen, run the same settings again, or (question / other) just show ``reply`` and build nothing. */
 export interface SlipAssistantResult {
+  intent: "build" | "refine" | "again" | "question" | "other";
+  reply: string | null;
   summary: string;
   criteria: {
     max_legs: number | null;
     min_probability: number | null;
     markets: string[];
     leagues: string[];
-    /** One specific day (YYYY-MM-DD); otherwise days_ahead is the span. */
-    date: string | null;
+    teams: string[];
+    /** One day is date_from === date_to; a span is two different dates; neither means days_ahead. */
+    date_from: string | null;
+    date_to: string | null;
     days_ahead: number | null;
     style: "accumulator" | null;
   };
   notes: string[];
+}
+
+/** The slip settings on screen, sent with a follow-up so "make it safer" changes them instead of starting over. */
+export interface SlipAssistantCurrent {
+  max_legs: number;
+  min_probability: number;
+  markets: string[];
+  leagues: string[];
+  teams: string[];
+  date_from: string | null;
+  date_to: string | null;
+  days_ahead: number;
+  style: "accumulator" | null;
 }
 
 /** The reason for one pick (POST /api/explain). ``source`` says whether the AI

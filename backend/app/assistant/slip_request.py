@@ -33,13 +33,13 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from types import SimpleNamespace
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app import app_settings
 from app.assistant import llm
 from app.assistant.engine import LLM_USAGE_KIND, llm_quota_left
-from app.db.models import AssistantUsage, Team
+from app.db.models import AssistantUsage, Match, Team
 from app.outcomes.registry import outcomes_from_prediction
 from app.timeutil import utcnow
 
@@ -73,34 +73,164 @@ def league_names(db: Session) -> list[str]:
     return sorted({lg for lg in db.execute(select(Team.league).distinct()).scalars() if lg})
 
 
+INTENTS = ("build", "refine", "again", "question", "other")
+# Words people use for teams, expanded before matching; the model is asked for full names, this catches what slips by.
+_TEAM_WORDS = {"man": "manchester", "utd": "united", "spurs": "tottenham", "wolves": "wolverhampton", "city": "city"}
+_TEAM_NOISE = {"fc", "afc", "cf", "sc", "the"}
+TEAM_WINDOW_DAYS = 14
+MAX_TEAMS = 8
+
+
 @dataclass
 class SlipRequest:
     criteria: dict
     summary: str
     notes: list[str] = field(default_factory=list)
+    # build | refine | again | question | other -- see SlipRequestOut. A question or "other" builds nothing.
+    intent: str = "build"
+    reply: str | None = None
 
 
-def _system_prompt(db: Session, today: dt.date) -> str:
-    return f"""You read a football bettor's request and turn it into settings for a slip builder. You never pick matches, teams, scores or probabilities -- the builder does that from its own data. You only fill in these settings.
+def _examples() -> str:
+    """Worked examples shown to the model: what people really type, and the JSON that reads it. Dates are
+    written relative to an example Wednesday and only show the shape -- the model works from today's date."""
 
-Today is {today.strftime('%A')} {today.isoformat()} (UTC).
+    return """Examples (each message, then the JSON reply):
 
-Reply with ONE JSON object and nothing else, using only these keys (omit a key, or use null, when the request doesn't say):
+"12 safe goals games from the premier league on saturday"
+{"intent":"build","max_legs":12,"min_probability":0.85,"markets":["Total Goals 1.5","Both Teams To Score"],"leagues":["English Premier League"],"date_from":"<the coming Saturday>","date_to":"<the coming Saturday>","summary":"12 safe goals games from the Premier League on Saturday"}
+
+"gimme like 20 games for the weekend, mix it up, high chance"
+{"intent":"build","max_legs":20,"min_probability":0.75,"style":"accumulator","date_from":"<Saturday>","date_to":"<Sunday>","summary":"A 20-game mixed slip for the weekend, likelier games"}
+
+"arsenal and chelsea matches this week double chance"
+{"intent":"build","teams":["Arsenal","Chelsea"],"markets":["Double Chance"],"days_ahead":7,"summary":"Double chance on Arsenal and Chelsea games this week"}
+
+"bet pa me 5 games tmrw la liga bt both teams score" (Pidgin/slang, typos)
+{"intent":"build","max_legs":5,"leagues":["Spanish La Liga"],"markets":["Both Teams To Score"],"date_from":"<tomorrow>","date_to":"<tomorrow>","summary":"5 Both Teams To Score games from La Liga tomorrow"}
+
+"quelques matchs de la Ligue 1 ce soir, pas trop risqué" (French)
+{"intent":"build","leagues":["French Ligue 1"],"min_probability":0.75,"date_from":"<today>","date_to":"<today>","summary":"Fairly safe Ligue 1 games tonight"}
+
+(current settings are on screen) "make it safer"
+{"intent":"refine","min_probability":0.85,"summary":"Raised the chance floor to 85%"}
+
+(current settings are on screen) "add 3 more games and drop man city"
+{"intent":"refine","max_legs":<current + 3>,"teams":[],"summary":"3 more games, without Manchester City"}
+
+"another one" / "different games please" (current settings on screen)
+{"intent":"again","summary":"Same settings, different games"}
+
+"man united" (could be any United)
+{"intent":"question","reply":"Did you mean Manchester United or Newcastle United?"}
+
+"hello" / "who will win the world cup" / "thanks!"
+{"intent":"other","reply":"I build slips from our model's numbers. Try: \"10 likely goals games from the Premier League on Saturday\"."}
+
+"guarantee me a win with 5 odds" (can't)
+{"intent":"other","reply":"I can't promise a win or set odds -- every game is a model estimate. I can build a slip of the likeliest games though: tell me how many and which leagues.","ignored":["a guaranteed win / target odds"]}"""
+
+
+def _system_prompt(db: Session, today: dt.date, current: dict | None = None) -> str:
+    on_screen = (
+        f"The member's current slip settings (on screen now): {json.dumps(current, ensure_ascii=False)}"
+        if current else "There is no slip on screen yet, so this is a new request (never \"refine\" or \"again\")."
+    )
+    return f"""You are the slip assistant on a football prediction platform. Members type what bet slip they want in their own words, and you turn it into settings for the slip builder. You NEVER pick matches, teams to back, scores or probabilities -- the builder does that from the platform's own data. You only read the request.
+
+Be generous and smart about how people write: typos, slang, texting short-hand, emojis, mixed or non-English languages (French, Spanish, Portuguese, Twi, Pidgin...), half-sentences, odd word order. Work out what they mean and act on it. When there is enough to build a slip, build it with sensible defaults; don't ask questions you don't need.
+
+Today is {today.strftime('%A')} {today.isoformat()} (UTC). Games are only available from today to {(today + dt.timedelta(days=MAX_DAYS_AHEAD)).isoformat()}.
+{on_screen}
+
+Reply with ONE JSON object and nothing else. Keys (omit one, or use null, when the request doesn't say):
+- "intent": "build" (a new slip), "refine" (change the slip on screen: safer, riskier, more or fewer games, another league, add or drop a team, another day...), "again" (the same settings but different games: "another one", "refresh", "new slip"), "question" (you can't build yet and ONE short question would settle it, e.g. which of several teams they mean), or "other" (not about building a slip: greetings, thanks, off-topic, or something this can't do -- answer in one friendly sentence and steer them to an example).
+- "reply": the sentence to show when intent is "question" or "other" (at most 200 characters, plain text, no markdown). Never for build/refine/again.
 - "max_legs": integer 1-{MAX_LEGS}, how many games.
-- "min_probability": number 0.5-0.95, the lowest model chance for a game ("safe", "very likely" -> 0.85; "likely" -> 0.7; "risky"/"long shots" -> 0.5-0.6).
-- "markets": list of market names, taken EXACTLY from the list below. Only when the person names or clearly means a type of bet ("goals" -> the Total Goals / Both Teams To Score names, "double chance", "BTTS", "over 1.5"). Leave empty to let the builder mix types.
-- "leagues": list of league names, taken EXACTLY from the league list below.
-- "date": "YYYY-MM-DD" for one specific day ("today", "tomorrow", "Saturday"). Never earlier than today.
-- "days_ahead": integer 1-{MAX_DAYS_AHEAD}, for a span ("this week" -> 7, "next few days" -> 3). Use "date" instead for a single day.
-- "style": "accumulator" when they want a long slip of many short, likely legs (an "accumulator", "acca", "many games", 12 or more games, "mixed"), else omit.
-- "summary": one short sentence, in plain words, saying what you set ("12 games from the Premier League on Saturday, goals markets").
-- "ignored": list of short strings for anything asked that these settings can't do (a named team, a price/odds target, a guaranteed win, a stake). Never promise a win.
+- "min_probability": number 0.5-0.95, the lowest model chance for a game. "safe"/"banker"/"very likely"/"sure" -> 0.85; "likely"/"good chance"/"fairly safe" -> 0.75; "balanced" -> 0.65; "risky"/"long shots"/"high reward" -> 0.5-0.6. Make a slip "safer" by raising it about 0.1, "riskier" by lowering it about 0.1.
+- "markets": market names taken EXACTLY from the list below, only when the person names or clearly means a type of bet. Synonyms: goals/overs -> the Total Goals names; BTTS/GG/both score -> Both Teams To Score; no BTTS/NG -> Both Teams To Score (No); DC/1X/X2/12 -> Double Chance; 1X2/winner/win -> Match Result; DNB -> Draw No Bet; HT/first half -> the "HT" names; second half -> the "2H" names; handicap lines; corners. Leave empty to let the builder mix bet types.
+- "leagues": league names taken EXACTLY from the league list below ("EPL"/"prem" -> English Premier League, "UCL" -> the Champions League name, etc.).
+- "teams": up to {MAX_TEAMS} team names in their common full English form ("Man U" -> "Manchester United", "Spurs" -> "Tottenham Hotspur", "Barca" -> "Barcelona"). The builder keeps only games involving these teams. Only when they ask for specific teams.
+- "date_from" and "date_to": "YYYY-MM-DD", a single day (both the same) or a span. Today up to {MAX_DAYS_AHEAD} days ahead only. "today"/"tonight" -> today; "tomorrow"; "Saturday"; "this weekend" -> the coming Saturday to Sunday; "midweek" -> Tuesday to Thursday; "next week" -> next Monday to Sunday; "next 3 days" -> today to today+2.
+- "days_ahead": integer 1-{MAX_DAYS_AHEAD}, only for a loose span from now ("this week" -> 7) when dates would be false precision.
+- "style": "accumulator" for a long mixed slip of many short, likely legs ("acca", "accumulator", "mixed", "many games", 12 or more games), else omit.
+- "summary": one short sentence saying what you set ("12 games from the Premier League on Saturday, goals markets"). For "refine", say what changed.
+- "ignored": short strings for anything asked that this can't do (a price/odds target, a stake, a guaranteed win, a named player). Never promise a win; every game is a model estimate.
+
+For "refine": return the FULL settings that should now apply -- start from the current settings and apply the change. Use an empty list to clear markets, leagues or teams.
+Only these settings exist. If a message is a mix (a question plus a request), do the request.
+
+{_examples()}
 
 Market names:
 {", ".join(market_names())}
 
 League names:
 {", ".join(league_names(db)) or "(none loaded)"}"""
+
+
+def _norm_team(text: str) -> str:
+    words = [w for w in re.sub(r"[^a-z0-9 ]+", " ", text.lower()).split() if w not in _TEAM_NOISE]
+    return " ".join(_TEAM_WORDS.get(w, w) for w in words)
+
+
+def _team_index(db: Session, today: dt.date) -> tuple[dict[str, str], set[str]]:
+    """``(every name and alias -> the team's name, the names of teams with a scheduled game in the next two
+    weeks)``, both keyed on the normalised form."""
+
+    index: dict[str, str] = {}
+    for name, aliases in db.execute(select(Team.name, Team.aliases)).all():
+        index[_norm_team(name)] = name
+        for alias in aliases or []:
+            index.setdefault(_norm_team(str(alias)), name)
+    start = dt.datetime.combine(today, dt.time.min)
+    end = start + dt.timedelta(days=TEAM_WINDOW_DAYS + 1)
+    playing = {
+        n for (n,) in db.execute(
+            select(Team.name).join(Match, or_(Match.home_team_id == Team.id, Match.away_team_id == Team.id))
+            .where(Match.status == "SCHEDULED", Match.date >= start, Match.date < end).distinct()
+        ).all()
+    }
+    return index, playing
+
+
+def resolve_teams(db: Session, names: list, today: dt.date) -> tuple[list[str], list[str], str | None]:
+    """Match what the model heard against the real teams: ``(teams with a game coming up, notes for the
+    member, a question to ask if a name could be several teams)``. Matches by name, alias, a close spelling,
+    or a distinctive part of a name ("Newcastle")."""
+
+    index, playing = _team_index(db, today)
+    playing_norm = {_norm_team(n) for n in playing}
+    resolved: list[str] = []
+    notes: list[str] = []
+    for raw in names[: MAX_TEAMS * 2]:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        key = _norm_team(text)
+        found = index.get(key)
+        if found is None:
+            close = difflib.get_close_matches(key, list(index), n=1, cutoff=0.82)
+            found = index[close[0]] if close else None
+        if found is None and len(key) >= 4:
+            part = sorted({index[k] for k in index if key in k.split() or (len(key) >= 5 and key in k)})
+            if len(part) > 1:
+                # More than one team fits: only the ones playing soon count; still several means ask.
+                soon = [n for n in part if _norm_team(n) in playing_norm]
+                part = soon or part
+            if len(part) == 1:
+                found = part[0]
+            elif len(part) > 1:
+                return [], notes, "Which team do you mean by \"%s\": %s?" % (text[:30], ", ".join(part[:4]))
+        if found is None:
+            notes.append(f"I couldn't find a team called {text[:40]}.")
+            continue
+        if _norm_team(found) not in playing_norm:
+            notes.append(f"{found} has no games in the next {TEAM_WINDOW_DAYS} days.")
+            continue
+        if found not in resolved:
+            resolved.append(found)
+    return resolved[:MAX_TEAMS], notes, None
 
 
 def _match_name(value: object, names: list[str] | tuple[str, ...]) -> str | None:
@@ -121,74 +251,195 @@ def _num(value: object) -> float | None:
         return None
 
 
-def sanitise(raw: dict, db: Session, today: dt.date) -> SlipRequest:
-    """Turn whatever the model returned into settings the form accepts. Every
-    field is optional; anything outside what the form allows is dropped."""
+def _day(value: object) -> dt.date | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return dt.date.fromisoformat(value.strip()[:10])
+    except ValueError:
+        return None
+
+
+def _dates(raw: dict, today: dt.date, notes: list[str]) -> dict:
+    """A single day, a span, or a loose number of days -- clamped to the days games exist for."""
+
+    last = today + dt.timedelta(days=MAX_DAYS_AHEAD)
+    start = _day(raw.get("date_from")) or _day(raw.get("date"))
+    end = _day(raw.get("date_to")) or start
+    if start is not None and end is not None:
+        if end < start:
+            start, end = end, start
+        if end < today:
+            notes.append("That date has passed; showing games from today.")
+            start = end = today
+        start, end = max(start, today), max(end, today)
+        if start > last:
+            notes.append(f"Only games in the next {MAX_DAYS_AHEAD} days are available.")
+        else:
+            if end > last:
+                notes.append(f"Only games in the next {MAX_DAYS_AHEAD} days are available.")
+                end = last
+            return {"date_from": start.isoformat(), "date_to": end.isoformat()}
+    span = _num(raw.get("days_ahead"))
+    if span is not None:
+        return {"days_ahead": max(1, min(MAX_DAYS_AHEAD, int(round(span))))}
+    return {}
+
+
+def _clean_text(value: object, limit: int) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
+
+
+def sanitise(raw: dict, db: Session, today: dt.date, current: dict | None = None) -> SlipRequest:
+    """Turn whatever the model returned into settings the form accepts. Every field is optional; anything
+    outside what the form allows is dropped, names are matched against real markets, leagues and teams, and a
+    request that can't become a slip is turned into a question or a plain reply instead of an empty search."""
 
     notes: list[str] = []
     criteria: dict = {}
+    intent = str(raw.get("intent") or "").strip().lower()
+    if intent not in INTENTS:
+        intent = ""
+    reply = _clean_text(raw.get("reply"), 240) or None
+    summary = _clean_text(raw.get("summary"), 200)
 
-    legs = _num(raw.get("max_legs"))
-    if legs is not None:
-        criteria["max_legs"] = max(1, min(MAX_LEGS, int(round(legs))))
-        if int(round(legs)) > MAX_LEGS:
-            notes.append(f"Slips are limited to {MAX_LEGS} games.")
+    # A follow-up works from what is on screen (checked like everything else), changed by what was said.
+    base = _clean_current(current, db, today) if current else {}
+    if not base and intent in ("refine", "again"):
+        intent = "build" if intent == "refine" else "question"
+        if intent == "question":
+            reply = reply or "There's no slip yet to repeat. Tell me what you'd like, e.g. \"10 likely games from the Premier League\"."
 
-    floor = _num(raw.get("min_probability"))
-    if floor is not None:
-        floor = floor / 100 if floor > 1 else floor
-        criteria["min_probability"] = round(max(MIN_FLOOR, min(MAX_FLOOR, floor)), 2)
+    def present(key: str) -> bool:
+        return raw.get(key) is not None
 
-    markets: list[str] = []
-    for item in (raw.get("markets") or [])[:MAX_MARKETS * 2] if isinstance(raw.get("markets"), list) else []:
-        name = _match_name(item, market_names())
-        if name and name not in markets:
-            markets.append(name)
-        elif not name:
-            notes.append(f"Skipped a bet type we don't price: {str(item)[:40]}.")
-    if markets:
-        criteria["markets"] = markets[:MAX_MARKETS]
+    if intent == "again":
+        return SlipRequest(criteria=base, summary=summary or "Same settings, different games.", intent="again")
+    if intent in ("question", "other"):
+        for item in (raw.get("ignored") or []) if isinstance(raw.get("ignored"), list) else []:
+            if _clean_text(item, 120):
+                notes.append(f"Can't do: {_clean_text(item, 120)}")
+        return SlipRequest(
+            criteria={}, summary="", notes=notes[:4], intent=intent,
+            reply=reply or "I can build a slip for you. Tell me how many games, which leagues or teams, and which day.",
+        )
 
-    leagues: list[str] = []
-    known = league_names(db)
-    for item in (raw.get("leagues") or []) if isinstance(raw.get("leagues"), list) else []:
-        name = _match_name(item, known)
-        if name and name not in leagues:
-            leagues.append(name)
-        elif not name:
-            notes.append(f"We don't have the league {str(item)[:40]}.")
-    if leagues:
-        criteria["leagues"] = leagues
+    carry = base if intent == "refine" else {}
+    criteria.update({k: v for k, v in carry.items()})
 
-    day = None
-    if isinstance(raw.get("date"), str):
-        try:
-            day = dt.date.fromisoformat(raw["date"].strip()[:10])
-        except ValueError:
-            day = None
-    if day is not None:
-        if day < today:
-            day = today
-        if day > today + dt.timedelta(days=MAX_DAYS_AHEAD):
-            notes.append(f"Only games in the next {MAX_DAYS_AHEAD} days are available.")
-            day = None
-    if day is not None:
-        criteria["date"] = day.isoformat()
-    else:
-        span = _num(raw.get("days_ahead"))
-        if span is not None:
-            criteria["days_ahead"] = max(1, min(MAX_DAYS_AHEAD, int(round(span))))
+    if present("max_legs"):
+        legs = _num(raw.get("max_legs"))
+        if legs is not None:
+            criteria["max_legs"] = max(1, min(MAX_LEGS, int(round(legs))))
+            if int(round(legs)) > MAX_LEGS:
+                notes.append(f"Slips are limited to {MAX_LEGS} games.")
+
+    if present("min_probability"):
+        floor = _num(raw.get("min_probability"))
+        if floor is not None:
+            floor = floor / 100 if floor > 1 else floor
+            criteria["min_probability"] = round(max(MIN_FLOOR, min(MAX_FLOOR, floor)), 2)
+
+    if "markets" in raw and isinstance(raw.get("markets"), list):
+        markets: list[str] = []
+        for item in raw["markets"][: MAX_MARKETS * 2]:
+            name = _match_name(item, market_names())
+            if name and name not in markets:
+                markets.append(name)
+            elif not name:
+                notes.append(f"Skipped a bet type we don't price: {str(item)[:40]}.")
+        if markets:
+            criteria["markets"] = markets[:MAX_MARKETS]
+        else:
+            criteria.pop("markets", None)
+
+    if "leagues" in raw and isinstance(raw.get("leagues"), list):
+        leagues: list[str] = []
+        known = league_names(db)
+        for item in raw["leagues"]:
+            name = _match_name(item, known)
+            if name and name not in leagues:
+                leagues.append(name)
+            elif not name:
+                notes.append(f"We don't have the league {str(item)[:40]}.")
+        if leagues:
+            criteria["leagues"] = leagues
+        else:
+            criteria.pop("leagues", None)
+
+    if "teams" in raw and isinstance(raw.get("teams"), list):
+        teams, team_notes, question = resolve_teams(db, raw["teams"], today)
+        notes.extend(team_notes)
+        if question:
+            return SlipRequest(criteria={}, summary="", notes=notes[:4], intent="question", reply=question)
+        if teams:
+            criteria["teams"] = teams
+        else:
+            criteria.pop("teams", None)
+            if raw["teams"] and team_notes and intent != "refine":
+                return SlipRequest(
+                    criteria={}, summary="", notes=notes[:4], intent="question",
+                    reply="I couldn't find upcoming games for those teams. Try another team, or ask for a league and day instead.",
+                )
+
+    if any(present(k) for k in ("date_from", "date_to", "date", "days_ahead")):
+        when = _dates(raw, today, notes)
+        if when:
+            for k in ("date_from", "date_to", "days_ahead"):
+                criteria.pop(k, None)
+            criteria.update(when)
 
     if raw.get("style") == "accumulator":
         criteria["style"] = "accumulator"
+    elif intent == "refine" and "style" in raw:
+        criteria.pop("style", None)  # the person moved away from a mixed accumulator
 
     for item in (raw.get("ignored") or []) if isinstance(raw.get("ignored"), list) else []:
-        text = re.sub(r"\s+", " ", str(item)).strip()[:120]
+        text = _clean_text(item, 120)
         if text:
             notes.append(f"Can't do: {text}")
 
-    summary = re.sub(r"\s+", " ", str(raw.get("summary") or "")).strip()[:200]
-    return SlipRequest(criteria=criteria, summary=summary, notes=notes[:6])
+    if not criteria:
+        # Nothing usable was read out of it: ask instead of running an empty search.
+        return SlipRequest(
+            criteria={}, summary="", notes=notes[:4], intent="question",
+            reply=reply or "I'm not sure what slip you want. Tell me how many games, which leagues or teams, and which day.",
+        )
+    return SlipRequest(criteria=criteria, summary=summary, notes=notes[:6], intent=intent or "build")
+
+
+def _clean_current(current: dict | None, db: Session, today: dt.date) -> dict:
+    """The settings the member has on screen, in the shape the builder takes. Anything unrecognised is dropped;
+    this is data from the browser, so it is checked like the model's reply."""
+
+    if not isinstance(current, dict):
+        return {}
+    out: dict = {}
+    legs = _num(current.get("max_legs"))
+    if legs is not None:
+        out["max_legs"] = max(1, min(MAX_LEGS, int(round(legs))))
+    floor = _num(current.get("min_probability"))
+    if floor is not None:
+        out["min_probability"] = round(max(MIN_FLOOR, min(MAX_FLOOR, floor)), 2)
+    markets = [m for m in (_match_name(x, market_names()) for x in (current.get("markets") or [])) if m]
+    if markets:
+        out["markets"] = list(dict.fromkeys(markets))[:MAX_MARKETS]
+    known = league_names(db)
+    leagues = [m for m in (_match_name(x, known) for x in (current.get("leagues") or [])) if m]
+    if leagues:
+        out["leagues"] = list(dict.fromkeys(leagues))
+    index, _ = _team_index(db, today)
+    teams = [index[k] for k in (_norm_team(str(x)) for x in (current.get("teams") or [])) if k in index]
+    if teams:
+        out["teams"] = list(dict.fromkeys(teams))[:MAX_TEAMS]
+    when = _dates(
+        {"date_from": str(current.get("date_from") or ""), "date_to": str(current.get("date_to") or ""),
+         "days_ahead": current.get("days_ahead")}, today, [],
+    )
+    out.update(when)
+    if current.get("style") == "accumulator":
+        out["style"] = "accumulator"
+    return out
 
 
 def _parse_json(text: str) -> dict | None:
@@ -269,19 +520,24 @@ def _ask_claude(
 
 
 def understand(
-    db: Session, text: str, *, user_id: int, now: dt.datetime | None = None, errors: list[str] | None = None
+    db: Session, text: str, *, user_id: int, now: dt.datetime | None = None, errors: list[str] | None = None,
+    current: dict | None = None,
 ) -> SlipRequest | None:
     """The settings a request asks for, or ``None`` when no configured
     provider could read it (off, over a daily allowance, a slow or garbled
     reply). Providers are tried in the admin's order; the first reply that
     parses wins. Each call is counted before it is made: a slow or failed one
-    has been paid for."""
+    has been paid for.
+
+    ``current`` is the slip on the member's screen, when there is one, so a
+    follow-up ("make it safer", "drop Arsenal", "another one") can change it."""
 
     text = (text or "").strip()[:MAX_REQUEST_LENGTH]
     if not text or not is_available(db) or not llm_quota_left(db, user_id):
         return None
     now = now or utcnow()
-    system_prompt = _system_prompt(db, now.date())
+    current = _clean_current(current, db, now.date()) or None
+    system_prompt = _system_prompt(db, now.date(), current)
     for provider in _order(db):
         if not _ready(db, provider):
             continue
@@ -293,7 +549,7 @@ def understand(
             reply = _ask_claude(db, system_prompt, text, user_id, now, errors)
         raw = _parse_json(reply) if reply else None
         if raw is not None:
-            return sanitise(raw, db, now.date())
+            return sanitise(raw, db, now.date(), current)
         logger.warning("slip assistant: %s gave no usable reply (%.120s)", provider, reply or "")
         if reply and errors is not None:
             errors.append(f"{provider}: replied, but not with JSON settings: {reply[:120]!r}")

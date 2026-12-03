@@ -59,11 +59,11 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.timeutil import utcnow
-from app.db.models import Match, MatchOdds, Prediction
+from app.db.models import Match, MatchOdds, Prediction, Team
 from app.leg_calibration import LegCalibration
 from app.outcomes.engine import generation_outcomes
 from app.outcomes.registry import Outcome, find_outcome, outcomes_from_prediction
@@ -1102,6 +1102,7 @@ def select_legs_by_confidence(
     markets: tuple[str, ...] = (),
     leagues: tuple[str, ...] = (),
     league: str | None = None,
+    teams: tuple[str, ...] = (),
     days_ahead: int = DEFAULT_DAYS_AHEAD,
     date_from: dt.date | None = None,
     date_to: dt.date | None = None,
@@ -1126,7 +1127,7 @@ def select_legs_by_confidence(
     # not just the match's single strongest outcome -- otherwise a capped
     # market leaves that match with nothing else to offer.
     pool = _build_random_pool(
-        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, days_ahead=days_ahead,
+        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, teams=teams, days_ahead=days_ahead,
         date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids, exclude_legs=exclude_legs,
         whole_catalog=whole_catalog, team_driven=True,
     )
@@ -1212,6 +1213,7 @@ def select_legs_featuring_every_market(
     markets: tuple[str, ...] = (),
     leagues: tuple[str, ...] = (),
     league: str | None = None,
+    teams: tuple[str, ...] = (),
     days_ahead: int = DEFAULT_DAYS_AHEAD,
     date_from: dt.date | None = None,
     date_to: dt.date | None = None,
@@ -1259,12 +1261,12 @@ def select_legs_featuring_every_market(
     if not markets:
         return select_legs_by_confidence(
             db, min_probability=min_probability, max_legs=max_legs, markets=markets,
-            leagues=leagues, league=league, days_ahead=days_ahead, date_from=date_from, date_to=date_to,
+            leagues=leagues, league=league, teams=teams, days_ahead=days_ahead, date_from=date_from, date_to=date_to,
             exclude_match_ids=exclude_match_ids, exclude_legs=exclude_legs, user_salt=user_salt,
         )
 
     pool = _build_random_pool(
-        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league,
+        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, teams=teams,
         days_ahead=days_ahead, date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids,
         exclude_legs=exclude_legs,
     )
@@ -1375,6 +1377,7 @@ def _build_random_pool(
     leagues: tuple[str, ...],
     league: str | None,
     days_ahead: int,
+    teams: tuple[str, ...] = (),
     date_from: dt.date | None = None,
     date_to: dt.date | None = None,
     exclude_match_ids: frozenset[int] = frozenset(),
@@ -1427,6 +1430,11 @@ def _build_random_pool(
         match_query = match_query.where(Match.league.in_(leagues))
     elif league:
         match_query = match_query.where(Match.league == league)
+    if teams:
+        # Only games that involve one of these teams (home or away) -- "Arsenal and Chelsea games".
+        match_query = match_query.where(
+            or_(Match.home_team.has(Team.name.in_(teams)), Match.away_team.has(Team.name.in_(teams)))
+        )
     # A short exclusion list goes to the database; a long one is applied here
     # instead, because a single NOT IN with tens of thousands of ids exceeds
     # PostgreSQL's 65,535-parameter limit and fails the whole search.
@@ -1502,6 +1510,7 @@ def select_random_legs(
     markets: tuple[str, ...] = (),
     leagues: tuple[str, ...] = (),
     league: str | None = None,
+    teams: tuple[str, ...] = (),
     days_ahead: int = DEFAULT_DAYS_AHEAD,
     date_from: dt.date | None = None,
     date_to: dt.date | None = None,
@@ -1530,7 +1539,7 @@ def select_random_legs(
 
     rng = rng or random.Random()
     pool = _build_random_pool(
-        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, days_ahead=days_ahead,
+        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, teams=teams, days_ahead=days_ahead,
         date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids, exclude_legs=exclude_legs,
         whole_catalog=whole_catalog, team_driven=team_driven,
     )
@@ -1751,6 +1760,7 @@ def select_legs_accumulator(
     markets: tuple[str, ...] = ACCUMULATOR_MARKETS,
     leagues: tuple[str, ...] = (),
     league: str | None = None,
+    teams: tuple[str, ...] = (),
     days_ahead: int = DEFAULT_DAYS_AHEAD,
     date_from: dt.date | None = None,
     date_to: dt.date | None = None,
@@ -1780,7 +1790,7 @@ def select_legs_accumulator(
     ceiling = max(ACCUMULATOR_CEILING, floor + 0.05)
     target = min(max(ACCUMULATOR_TARGET, floor), ceiling)
     pool = _build_random_pool(
-        db, min_probability=floor, markets=markets, leagues=leagues, league=league, days_ahead=days_ahead,
+        db, min_probability=floor, markets=markets, leagues=leagues, league=league, teams=teams, days_ahead=days_ahead,
         date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids, exclude_legs=exclude_legs,
     )
 

@@ -46,7 +46,7 @@ def test_sanitise_keeps_only_what_the_form_allows(db_session, leagues):
     }, db_session, TODAY)
     assert out.criteria == {
         "max_legs": 30, "min_probability": 0.7, "markets": ["Both Teams To Score"],
-        "leagues": ["English Premier League"], "date": "2026-12-01", "style": "accumulator",
+        "leagues": ["English Premier League"], "date_from": "2026-12-01", "date_to": "2026-12-01", "style": "accumulator",
     }
     joined = " ".join(out.notes)
     assert "Made Up Market" in joined and "Narnia League" in joined and "Arsenal only" in joined

@@ -56,7 +56,7 @@ def test_the_slip_assistant_records_what_was_understood_never_what_was_typed(db_
     monkeypatch.setattr(llm, "ask_json", lambda *a, **k: '{"max_legs": 4, "summary": "four games"}')
     client.post("/api/betcodes/assistant", json={"text": "my secret strategy about arsenal"}, headers=auth_headers)
     (entry,) = _entries(db_session, "slip_assistant.request")
-    assert entry.detail == {"understood": True, "summary": "four games"}
+    assert entry.detail == {"understood": True, "intent": "build", "summary": "four games"}
     assert "secret strategy" not in str(entry.detail)
 
 

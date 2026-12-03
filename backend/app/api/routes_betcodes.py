@@ -155,6 +155,7 @@ def suggest(
         min_probability=payload.min_probability if payload.min_probability is not None else 0.65,
         max_legs=payload.max_legs if payload.max_legs is not None else 8,
         leagues=_ai_picks_leagues(tuple(payload.leagues)),
+        teams=tuple(payload.teams),
         days_ahead=payload.days_ahead,
         date_from=payload.date_from,
         date_to=payload.date_to,
@@ -212,10 +213,12 @@ def slip_assistant(
     if not slip_request.has_allowance(db, user.id):
         raise HTTPException(status_code=429, detail="You've used today's assistant requests. Use the settings below.")
     why: list[str] = []
-    result = slip_request.understand(db, payload.text, user_id=user.id, errors=why)
+    current = payload.current.model_dump(mode="json") if payload.current else None
+    result = slip_request.understand(db, payload.text, user_id=user.id, errors=why, current=current)
     # What was understood, never what was typed.
     activity.record(db, user, "slip_assistant.request", {
-        "understood": result is not None, "summary": (result.summary if result else None),
+        "understood": result is not None, "intent": result.intent if result else None,
+        "summary": (result.summary if result else None),
     })
     if result is None:
         detail = "Couldn't read that just now. Try again, or use the settings below."
@@ -225,11 +228,14 @@ def slip_assistant(
         raise HTTPException(status_code=502, detail=detail)
     c = result.criteria
     return SlipRequestOut(
+        intent=result.intent,  # type: ignore[arg-type]
+        reply=result.reply,
         summary=result.summary,
         criteria=SlipRequestCriteriaOut(
             max_legs=c.get("max_legs"), min_probability=c.get("min_probability"),
-            markets=c.get("markets", []), leagues=c.get("leagues", []),
-            date=dt.date.fromisoformat(c["date"]) if c.get("date") else None,
+            markets=c.get("markets", []), leagues=c.get("leagues", []), teams=c.get("teams", []),
+            date_from=dt.date.fromisoformat(c["date_from"]) if c.get("date_from") else None,
+            date_to=dt.date.fromisoformat(c["date_to"]) if c.get("date_to") else None,
             days_ahead=c.get("days_ahead"), style=c.get("style"),
         ),
         notes=result.notes,
@@ -259,6 +265,7 @@ def suggest_random(
         markets=tuple(payload.markets),
         whole_catalog=not payload.markets,
         team_driven=True,
+        teams=tuple(payload.teams),
         leagues=_ai_picks_leagues(tuple(payload.leagues)),
         days_ahead=payload.days_ahead,
         date_from=payload.date_from,

@@ -1065,6 +1065,8 @@ class SuggestCriteriaIn(BaseModel):
     # intersection) -- lets AI Generation search several leagues at once
     # without also having to mean "all of them".
     leagues: list[str] = []
+    # Only games involving one of these teams (home or away), by their exact names -- empty = any team.
+    teams: list[str] = Field(default_factory=list, max_length=8)
     days_ahead: int = 7
     # A calendar pick (frontend/src/components/FixtureCalendar.tsx) takes
     # over from days_ahead when set -- see
@@ -1111,10 +1113,27 @@ class ExplainPickOut(BaseModel):
     admin_note: str | None = None
 
 
+class SlipRequestCriteriaIn(BaseModel):
+    """The slip settings on the member's screen right now, sent with a follow-up so "make it safer" or "drop
+    Arsenal" can change what is there instead of starting over. Checked like everything else the AI returns."""
+
+    max_legs: int | None = None
+    min_probability: float | None = None
+    markets: list[str] = Field(default_factory=list, max_length=20)
+    leagues: list[str] = Field(default_factory=list, max_length=20)
+    teams: list[str] = Field(default_factory=list, max_length=8)
+    date_from: dt.date | None = None
+    date_to: dt.date | None = None
+    days_ahead: int | None = None
+    style: Literal["accumulator"] | None = None
+
+
 class SlipRequestIn(BaseModel):
     """What a member typed into AI Generation's "describe your slip" box."""
 
     text: str = Field(min_length=1, max_length=400)
+    # The settings now on screen, when there is a slip to refine.
+    current: SlipRequestCriteriaIn | None = None
 
 
 class SlipAssistantStatusOut(BaseModel):
@@ -1129,12 +1148,20 @@ class SlipRequestCriteriaOut(BaseModel):
     min_probability: float | None = None
     markets: list[str] = []
     leagues: list[str] = []
-    date: dt.date | None = None
+    teams: list[str] = []
+    # One day is date_from == date_to; a span is two different dates; neither means days_ahead.
+    date_from: dt.date | None = None
+    date_to: dt.date | None = None
     days_ahead: int | None = None
     style: Literal["accumulator"] | None = None
 
 
 class SlipRequestOut(BaseModel):
+    # build: a new slip | refine: the current one changed | again: the same settings, different games |
+    # question: needs the member's answer first | other: not about slips (a short reply, nothing built).
+    intent: Literal["build", "refine", "again", "question", "other"] = "build"
+    # What to say to the member when no slip is built (a question back, or a friendly redirect).
+    reply: str | None = None
     summary: str
     criteria: SlipRequestCriteriaOut
     notes: list[str] = []
@@ -1154,6 +1181,7 @@ class SuggestRandomCriteriaIn(BaseModel):
     max_legs: int = 20
     markets: list[str] = []
     leagues: list[str] = []
+    teams: list[str] = Field(default_factory=list, max_length=8)
     days_ahead: int = 7
     date_from: dt.date | None = None
     date_to: dt.date | None = None

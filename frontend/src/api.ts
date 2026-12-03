@@ -1,5 +1,6 @@
 import type {
   PickExplanation,
+  SlipAssistantCurrent,
   SlipAssistantResult,
   AdminPick,
   AdminPickTrackRecord,
@@ -984,8 +985,8 @@ export function fetchSlipAssistantAvailable(): Promise<{ available: boolean }> {
 /** Reads a typed request ("12 goals games from the Premier League on
  * Saturday") into the form's settings. Builds nothing and uses no run: the
  * page applies the settings and then calls suggestPicks. */
-export function askSlipAssistant(text: string): Promise<SlipAssistantResult> {
-  return post("/api/betcodes/assistant", { text }, 60_000);
+export function askSlipAssistant(text: string, current: SlipAssistantCurrent | null = null): Promise<SlipAssistantResult> {
+  return post("/api/betcodes/assistant", { text, current }, 60_000);
 }
 
 /** A member's own random draw, 10-20 legs -- same real-match candidate
