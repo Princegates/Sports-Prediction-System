@@ -85,6 +85,8 @@ def check(case: Case, got: slip_request.SlipRequest | None, db: Session, today: 
         problems.append(f"chance floor {floor}, expected at least {e['floor_min']}")
     if "floor_max" in e and (floor is None or floor > e["floor_max"]):
         problems.append(f"chance floor {floor}, expected at most {e['floor_max']}")
+    if "add" in e and got.add_games != e["add"]:
+        problems.append(f"add_games {got.add_games}, expected {e['add']}")
     if "odds" in e and c.get("target_odds") != e["odds"]:
         problems.append(f"target_odds {c.get('target_odds')}, expected {e['odds']}")
     if "style" in e and c.get("style") != e["style"]:

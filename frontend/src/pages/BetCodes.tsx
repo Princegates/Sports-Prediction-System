@@ -137,6 +137,7 @@ const ACCURACY_OPTIONS = [
 
 // Matches the backend's own default (select_legs_by_confidence's own
 // max_legs default) so leaving this untouched keeps prior behavior.
+const MAX_SLIP_GAMES = 30;
 const DEFAULT_MAX_LEGS = 8;
 const LEG_COUNT_OPTIONS = [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30];
 
@@ -537,6 +538,10 @@ export function BetCodes() {
   function runFromAssistant(result: SlipAssistantResult) {
     // "Another one": the same settings still on screen, different games.
     if (result.intent === "again") return handleRefresh();
+    // "Add 3 more games": the games on screen stay, and new ones are put with them.
+    if (result.intent === "refine" && result.add_games && preview && editedLegs.length > 0) {
+      return addMoreGames(result.add_games);
+    }
 
     const c = result.criteria;
     const refine = result.intent === "refine";
@@ -574,6 +579,44 @@ export function BetCodes() {
           feature_all_markets: false, style: accumulator ? "accumulator" : undefined,
         }),
       true,
+      "preset",
+    );
+  }
+
+  // Keeps every game now on the slip (minus any the member removed) and finds `n` new ones, on other matches,
+  // with the same settings. The slip is then no longer built to a price, so any total price is dropped.
+  function addMoreGames(n: number) {
+    const keep = editedLegs;
+    const room = MAX_SLIP_GAMES - keep.length;
+    if (room <= 0) {
+      setPreviewError(`A slip can have at most ${MAX_SLIP_GAMES} games, and this one already has ${keep.length}.`);
+      return Promise.resolve();
+    }
+    const want = Math.min(n, room);
+    setTargetOdds(null);
+    setFromExternalPicks(false);
+    return runPreview(
+      async () => {
+        const found = await suggestPicks(
+          criteria({
+            max_legs: want, target_odds: undefined, exclude_match_ids: keep.map((l) => l.match_id), exclude_legs: [],
+          }),
+        );
+        const legs = [...keep, ...found.legs];
+        const warnings = [...found.warnings];
+        if (found.legs.length < want) {
+          warnings.push(
+            found.legs.length === 0
+              ? "No more games fit these settings, so the slip is unchanged."
+              : `Only ${found.legs.length} more game${found.legs.length === 1 ? "" : "s"} fit these settings.`,
+          );
+        }
+        return {
+          legs, warnings, candidates_considered: found.candidates_considered,
+          combined_probability: legs.reduce((acc, l) => acc * l.model_probability, 1),
+        };
+      },
+      false,
       "preset",
     );
   }

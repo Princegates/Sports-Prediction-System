@@ -127,6 +127,16 @@ def test_a_refinement_changes_only_what_was_said(db_session, league):
     assert out.criteria["style"] == "accumulator" and out.criteria["leagues"] == ["English Premier League"]
 
 
+def test_adding_games_is_its_own_request_that_keeps_the_slip(db_session, league):
+    out = S(db_session, {"intent": "refine", "add_games": 3, "summary": "3 more"}, CURRENT)
+    assert out.intent == "refine" and out.add_games == 3
+    assert out.criteria["max_legs"] == CURRENT["max_legs"]  # the settings stay as they are
+    assert S(db_session, {"intent": "refine", "add_games": 99}, CURRENT).add_games == 30
+    assert S(db_session, {"intent": "refine", "add_games": 0}, CURRENT).add_games is None
+    # Nothing on screen to add to: a new slip, never an "add".
+    assert S(db_session, {"intent": "refine", "add_games": 3}, None).add_games is None
+
+
 def test_a_refinement_can_clear_a_filter_and_add_games(db_session, league):
     out = S(db_session, {"intent": "refine", "max_legs": 11, "teams": [], "leagues": []}, CURRENT)
     assert out.criteria["max_legs"] == 11 and "teams" not in out.criteria and "leagues" not in out.criteria

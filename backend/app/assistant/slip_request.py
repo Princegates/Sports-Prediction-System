@@ -90,6 +90,9 @@ class SlipRequest:
     # build | refine | again | question | other -- see SlipRequestOut. A question or "other" builds nothing.
     intent: str = "build"
     reply: str | None = None
+    # "Add 3 more games": keep the games on screen and find this many new ones to put with them. Only ever with
+    # intent "refine", and only when adding games is the whole change.
+    add_games: int | None = None
 
 
 def _examples() -> str:
@@ -115,6 +118,9 @@ def _examples() -> str:
 
 (current settings are on screen) "make it safer"
 {"intent":"refine","min_probability":0.85,"summary":"Raised the chance floor to 85%"}
+
+(current settings are on screen) "add 3 more games" / "3 more please" / "one more game"
+{"intent":"refine","add_games":3,"summary":"Adding 3 more games to the slip"}
 
 (current settings are on screen) "add 3 more games and drop man city"
 {"intent":"refine","max_legs":<current + 3>,"teams":[],"summary":"3 more games, without Manchester City"}
@@ -157,6 +163,7 @@ Reply with ONE JSON object and nothing else. Keys (omit one, or use null, when t
 - "intent": "build" (a new slip), "refine" (change the slip on screen: safer, riskier, more or fewer games, another league, add or drop a team, another day...), "again" (the same settings but different games: "another one", "refresh", "new slip"), "question" (you can't build yet and ONE short question would settle it, e.g. which of several teams they mean), or "other" (not about building a slip: greetings, thanks, off-topic, or something this can't do -- answer in one friendly sentence and steer them to an example).
 - "reply": the sentence to show when intent is "question" or "other" (at most 200 characters, plain text, no markdown). Never for build/refine/again.
 - "max_legs": integer 1-{MAX_LEGS}, how many games.
+- "add_games": integer 1-{MAX_LEGS}, ONLY for "refine" when the whole change is adding that many MORE games to the slip on screen ("add 3 more games"). The builder keeps the games already on the slip and finds that many new ones. If they also change anything else in the same message (drop a team, another league, safer...), don't use it: return the full new settings with "max_legs" instead.
 - "min_probability": number 0.5-0.95, the lowest model chance for a game. "safe"/"banker"/"very likely"/"sure" -> 0.85; "likely"/"good chance"/"fairly safe" -> 0.75; "balanced" -> 0.65; "risky"/"long shots"/"high reward" -> 0.5-0.6. Make a slip "safer" by raising it about 0.1, "riskier" by lowering it about 0.1.
 - "markets": market names taken EXACTLY from the list below, only when the person names or clearly means a type of bet. Synonyms: goals/overs -> the Total Goals names; BTTS/GG/both score -> Both Teams To Score; no BTTS/NG -> Both Teams To Score (No); DC/1X/X2/12 -> Double Chance; 1X2/winner/win -> Match Result; DNB -> Draw No Bet; HT/first half -> the "HT" names; second half -> the "2H" names; handicap lines; corners. Leave empty to let the builder mix bet types.
 - "leagues": league names taken EXACTLY from the league list below ("EPL"/"prem" -> English Premier League, "UCL" -> the Champions League name, etc.).
@@ -326,6 +333,11 @@ def sanitise(raw: dict, db: Session, today: dt.date, current: dict | None = None
 
     if intent == "again":
         return SlipRequest(criteria=base, summary=summary or "Same settings, different games.", intent="again")
+    extra = _num(raw.get("add_games"))
+    if intent == "refine" and base and extra is not None and extra >= 1:
+        n = max(1, min(MAX_LEGS, int(round(extra))))
+        return SlipRequest(criteria=base, summary=summary or f"Adding {n} more game{'s' if n != 1 else ''}.",
+                           intent="refine", add_games=n)
     if intent in ("question", "other"):
         for item in (raw.get("ignored") or []) if isinstance(raw.get("ignored"), list) else []:
             if _clean_text(item, 120):

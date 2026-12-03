@@ -256,6 +256,7 @@ def slip_assistant(
     return SlipRequestOut(
         intent=result.intent,  # type: ignore[arg-type]
         reply=result.reply,
+        add_games=result.add_games,
         summary=result.summary,
         criteria=SlipRequestCriteriaOut(
             max_legs=c.get("max_legs"), min_probability=c.get("min_probability"),

@@ -1057,6 +1057,8 @@ export interface HubtelKeyCheck {
 export interface SlipAssistantResult {
   intent: "build" | "refine" | "again" | "question" | "other";
   reply: string | null;
+  /** "Add 3 more games": keep the slip on screen and put this many new games with it. */
+  add_games?: number | null;
   summary: string;
   criteria: {
     max_legs: number | null;

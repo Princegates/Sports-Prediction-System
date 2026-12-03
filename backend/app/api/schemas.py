@@ -1168,6 +1168,8 @@ class SlipRequestOut(BaseModel):
     intent: Literal["build", "refine", "again", "question", "other"] = "build"
     # What to say to the member when no slip is built (a question back, or a friendly redirect).
     reply: str | None = None
+    # "Add 3 more games": keep the slip on screen and put this many new games with it (intent is "refine").
+    add_games: int | None = None
     summary: str
     criteria: SlipRequestCriteriaOut
     notes: list[str] = []
