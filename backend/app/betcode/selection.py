@@ -1901,7 +1901,8 @@ def risk_tier(combined_probability: float) -> str:
 # A slip asked for "at about N odds" is accepted anywhere in this band around N.
 ODDS_BAND_BELOW = 0.92
 ODDS_BAND_ABOVE = 1.15
-ODDS_TARGET_DEFAULT_LEGS = 12
+# With only a price asked for, the slip may use as many games as it takes (it stops once the price is reached).
+ODDS_TARGET_DEFAULT_LEGS = 30
 ODDS_TARGET_MAX = 1000.0
 
 

@@ -65,6 +65,14 @@ def test_the_slip_lands_near_the_price_asked_for_from_real_prices(db_session, pr
     assert len({leg.match_id for leg in pick.legs}) == len(pick.legs)  # one game each
 
 
+def test_with_only_a_price_asked_for_the_slip_may_use_as_many_games_as_it_takes(db_session, priced):
+    # 50 odds needs 14+ of these short prices; there is no 12-game limit unless the member sets one.
+    pick = _near(db_session, 50)
+    assert len(pick.legs) > 12 and 50 * 0.92 <= pick.combined_odds <= 50 * 1.15 and not pick.warnings
+    capped = _near(db_session, 50, max_legs=12)
+    assert len(capped.legs) <= 12 and capped.warnings and "short of 50" in capped.warnings[0]
+
+
 def test_the_likeliest_games_are_used_first(db_session, priced):
     pick = _near(db_session, 10)
     taken = sorted(leg.model_probability for leg in pick.legs)
