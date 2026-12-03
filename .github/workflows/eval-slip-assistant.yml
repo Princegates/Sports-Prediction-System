@@ -1,0 +1,50 @@
+# Scores the slip assistant on realistic messages with the real model -- see
+# scripts/eval_slip_assistant.py and app/assistant/slip_eval_cases.py. Run it by hand after changing the prompt
+# or the AI model, or just to see how well the assistant reads people. It makes about 40 AI calls (counted like a
+# member's), so it is workflow_dispatch only, never scheduled. Uses the AI provider saved in Settings -> AI
+# assistant, read from the live database, so it needs the same DATABASE_URL secret the other jobs use.
+name: Score the slip assistant
+
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Only messages containing this text (leave blank for all of them)."
+        required: false
+        default: ""
+      verbose:
+        description: "Type yes to show what came back for every message, not just the failures."
+        required: false
+        default: "no"
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Score
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ONLY: ${{ inputs.only }}
+          VERBOSE: ${{ inputs.verbose }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "DATABASE_URL secret is not set."
+            exit 1
+          fi
+          ARGS=()
+          [ -n "$ONLY" ] && ARGS+=(--only "$ONLY")
+          [ "$VERBOSE" = "yes" ] && ARGS+=(--verbose)
+          python scripts/eval_slip_assistant.py "${ARGS[@]}"
