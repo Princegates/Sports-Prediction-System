@@ -59,7 +59,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.timeutil import utcnow
@@ -425,6 +425,36 @@ def _latest_odds(
     latest: dict[tuple[int, str, str], tuple[float, str]] = {}
     for row in db.execute(stmt).scalars():
         latest[(row.match_id, row.market, row.selection)] = (row.decimal_odds, row.bookmaker)
+    return latest
+
+
+def _latest_prices_for(db: Session, pool: dict[int, list[Leg]]) -> dict[tuple[int, str, str], tuple[float, str]]:
+    """The most recent stored (price, bookmaker) for just the (match, market, selection) triples in ``pool`` -- the
+    same answer as ``_latest_odds`` with no bookmaker chosen, but worked out inside the database so only one row per
+    triple comes back, not every snapshot every bookmaker ever stored (which is what made a wide search slow)."""
+
+    wanted = {(leg.match_id, leg.market, leg.selection) for legs in pool.values() for leg in legs}
+    if not wanted:
+        return {}
+    match_ids = list({m for m, _, _ in wanted})
+    markets = list({mk for _, mk, _ in wanted})
+    selections = list({sel for _, _, sel in wanted})
+    keep = (MatchOdds.match_id.in_(match_ids), MatchOdds.market.in_(markets), MatchOdds.selection.in_(selections))
+    newest = (
+        select(MatchOdds.match_id.label("mid"), MatchOdds.market.label("mk"), MatchOdds.selection.label("sel"),
+               func.max(MatchOdds.captured_at).label("at"))
+        .where(*keep).group_by(MatchOdds.match_id, MatchOdds.market, MatchOdds.selection).subquery()
+    )
+    rows = db.execute(
+        select(MatchOdds.match_id, MatchOdds.market, MatchOdds.selection, MatchOdds.decimal_odds, MatchOdds.bookmaker)
+        .join(newest, and_(MatchOdds.match_id == newest.c.mid, MatchOdds.market == newest.c.mk,
+                           MatchOdds.selection == newest.c.sel, MatchOdds.captured_at == newest.c.at))
+        .where(*keep).order_by(MatchOdds.id.asc())
+    ).all()
+    latest: dict[tuple[int, str, str], tuple[float, str]] = {}
+    for match_id, market, selection, odds, bookmaker in rows:
+        if (match_id, market, selection) in wanted:
+            latest[(match_id, market, selection)] = (odds, bookmaker)
     return latest
 
 
@@ -1904,6 +1934,7 @@ ODDS_BAND_ABOVE = 1.15
 # With only a price asked for, the slip may use as many games as it takes (it stops once the price is reached).
 ODDS_TARGET_DEFAULT_LEGS = 30
 ODDS_TARGET_MAX = 1000.0
+ODDS_SWAP_LIMIT = 40  # most game-for-game trades tried when the likeliest games can't land inside the band
 
 
 def select_legs_near_odds(
@@ -1945,7 +1976,7 @@ def select_legs_near_odds(
         days_ahead=days_ahead, date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids,
         exclude_legs=exclude_legs, whole_catalog=whole_catalog, team_driven=True,
     )
-    prices = _latest_odds(db, list(pool), None)
+    prices = _latest_prices_for(db, pool)
     best_per_match: dict[int, Leg] = {}
     for match_id, legs in pool.items():
         priced = [
@@ -1975,8 +2006,8 @@ def select_legs_near_odds(
     low, high = target_odds * ODDS_BAND_BELOW, target_odds * ODDS_BAND_ABOVE
     chosen: list[Leg] = []
     product = 1.0
-    while len(chosen) < max_legs and remaining:
-        closers = [leg for leg in remaining if low <= product * leg.decimal_odds <= high]
+    for _ in range(max_legs + ODDS_SWAP_LIMIT):
+        closers = [leg for leg in remaining if low <= product * leg.decimal_odds <= high] if len(chosen) < max_legs else []
         if closers:
             # Of the legs that finish the slip in the band, the one that lands closest to the target
             # among the likelier half -- the first (likeliest) is taken unless another is clearly closer.
@@ -1984,12 +2015,36 @@ def select_legs_near_odds(
             chosen.append(closer)
             product *= closer.decimal_odds
             break
-        nxt = next((leg for leg in remaining if product * leg.decimal_odds <= high), None)
-        if nxt is None:
+        nxt = next((leg for leg in remaining if product * leg.decimal_odds <= high), None) if len(chosen) < max_legs else None
+        if nxt is not None:
+            chosen.append(nxt)
+            remaining.remove(nxt)
+            product *= nxt.decimal_odds
+            continue
+        if product >= low:
             break
-        chosen.append(nxt)
-        remaining.remove(nxt)
-        product *= nxt.decimal_odds
+        # Out of games that fit under the band: trade one game for a longer-priced one (the smallest loss of
+        # likelihood that reaches the band, else the biggest step up), then try to add or close again.
+        best = None
+        for c in chosen:
+            for x in remaining:
+                if x.decimal_odds <= c.decimal_odds:
+                    continue
+                stepped = product / c.decimal_odds * x.decimal_odds
+                if stepped > high:
+                    continue
+                # Reaching the band beats not reaching it; among those that do, the smallest loss of likelihood.
+                score = (1, x.model_probability - c.model_probability) if stepped >= low else (0, stepped)
+                if best is None or score > best[0]:
+                    best = (score, c, x, stepped)
+        if best is None:
+            break
+        _, out_leg, in_leg, product = best
+        chosen[chosen.index(out_leg)] = in_leg
+        remaining.remove(in_leg)
+        remaining.append(out_leg)
+        if product >= low:
+            break
 
     probability = 1.0
     for leg in chosen:

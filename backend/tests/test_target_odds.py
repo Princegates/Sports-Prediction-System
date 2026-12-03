@@ -69,8 +69,18 @@ def test_with_only_a_price_asked_for_the_slip_may_use_as_many_games_as_it_takes(
     # 50 odds needs 14+ of these short prices; there is no 12-game limit unless the member sets one.
     pick = _near(db_session, 50)
     assert len(pick.legs) > 12 and 50 * 0.92 <= pick.combined_odds <= 50 * 1.15 and not pick.warnings
-    capped = _near(db_session, 50, max_legs=12)
-    assert len(capped.legs) <= 12 and capped.warnings and "short of 50" in capped.warnings[0]
+    capped = _near(db_session, 50, max_legs=5)
+    assert len(capped.legs) <= 5 and capped.warnings and "short of 50" in capped.warnings[0]
+
+
+def test_when_the_likeliest_games_cannot_reach_the_price_it_trades_them_for_longer_ones(db_session):
+    # Safest first gives 1.3 x 1.3 x 1.3 = 2.2 with the 3-game limit used up; 2.2 and 2.4 are the only longer prices.
+    # Only trading two of the short games for those reaches the 6.0 band (5.52-6.9): 1.3 x 2.2 x 2.4 = 6.86.
+    for i, (p, price) in enumerate([(0.9, 1.3), (0.88, 1.3), (0.86, 1.3), (0.7, 2.2), (0.6, 2.4)]):
+        _match(db_session, i, home=p, price=price)
+    pick = _near(db_session, 6.0, max_legs=3)
+    assert not pick.warnings and len(pick.legs) == 3
+    assert 6.0 * 0.92 <= pick.combined_odds <= 6.0 * 1.15
 
 
 def test_the_likeliest_games_are_used_first(db_session, priced):
