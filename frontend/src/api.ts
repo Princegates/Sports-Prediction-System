@@ -459,6 +459,8 @@ export interface AuditLogFilters {
   offset?: number;
   userId?: number;
   action?: string;
+  /** accounts | usage (what members do with the product) | payments | admin */
+  category?: string;
   since?: string;
   until?: string;
 }
@@ -469,6 +471,7 @@ export function fetchAuditLog(filters: AuditLogFilters = {}): Promise<AuditLogPa
   if (filters.offset != null) params.set("offset", String(filters.offset));
   if (filters.userId != null) params.set("user_id", String(filters.userId));
   if (filters.action) params.set("action", filters.action);
+  if (filters.category) params.set("category", filters.category);
   if (filters.since) params.set("since", filters.since);
   if (filters.until) params.set("until", filters.until);
   return get(`/api/admin/audit-log?${params.toString()}`);

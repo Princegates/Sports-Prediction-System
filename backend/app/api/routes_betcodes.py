@@ -46,6 +46,7 @@ from app.api.schemas import (
     SuggestedPicksOut,
     SuggestRandomCriteriaIn,
 )
+from app import activity
 from app.assistant import slip_request
 from app.betcode import sites as betting_sites
 from app.betcode.selection import (
@@ -175,6 +176,11 @@ def suggest(
         # No market chosen: the whole catalog, every leg a different
         # market, sure bets left out (see selection.SURE_BET_CEILING).
         pick = select_legs_by_confidence(db, markets=(), whole_catalog=True, **common)
+    activity.record(db, user, "ai_generation.search", {
+        "legs": len(pick.legs), "max_legs": common["max_legs"], "style": payload.style or "standard",
+        "markets": ", ".join(payload.markets[:6]) or "all (no market chosen)",
+        "leagues": ", ".join(payload.leagues[:5]) or "default leagues",
+    })
     return SuggestedPicksOut(
         legs=_picked_legs_to_out(pick.legs),
         combined_probability=pick.combined_probability,
@@ -207,6 +213,10 @@ def slip_assistant(
         raise HTTPException(status_code=429, detail="You've used today's assistant requests. Use the settings below.")
     why: list[str] = []
     result = slip_request.understand(db, payload.text, user_id=user.id, errors=why)
+    # What was understood, never what was typed.
+    activity.record(db, user, "slip_assistant.request", {
+        "understood": result is not None, "summary": (result.summary if result else None),
+    })
     if result is None:
         detail = "Couldn't read that just now. Try again, or use the settings below."
         if user.role == "superadmin" and why:
@@ -256,6 +266,7 @@ def suggest_random(
         exclude_match_ids=frozenset(payload.exclude_match_ids),
         exclude_legs=frozenset((leg.match_id, leg.market) for leg in payload.exclude_legs),
     )
+    activity.record(db, user, "ai_generation.random", {"legs": len(pick.legs)})
     return SuggestedPicksOut(
         legs=_picked_legs_to_out(pick.legs),
         combined_probability=pick.combined_probability,
@@ -586,6 +597,7 @@ def save_selection(
     db.add(saved)
     db.commit()
     db.refresh(saved)
+    activity.record(db, user, "selection.saved", {"legs": len(legs)})
     return _saved_to_out(db, saved, warnings)
 
 

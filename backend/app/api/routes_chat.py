@@ -28,6 +28,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
+from app import activity
 from app.api.deps import get_current_user, get_db
 from app.api.rate_limit import enforce_key
 from app.api.schemas import ChatAnswerOut, ChatMessageIn, ChatMessageOut, ChatPickOut, ChatSourceOut
@@ -81,6 +82,15 @@ def _row_to_schema(row: ChatMessage) -> ChatMessageOut:
     )
 
 
+def _record_question(db: Session, user: User, result: Answer) -> None:
+    """That a question was asked and what it was about -- never its words."""
+
+    activity.record(db, user, "chat.asked", {
+        "topic": str(getattr(result.intent, "value", result.intent)),
+        "ai_phrased": bool(getattr(result, "rewritten", False)),
+    })
+
+
 @router.post("/message", response_model=ChatAnswerOut)
 def send_message(
     payload: ChatMessageIn,
@@ -98,6 +108,7 @@ def send_message(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _record_question(db, user, result)
     return _answer_to_schema(result, row.id)
 
 
@@ -131,6 +142,7 @@ def stream_message(
                     yield f"event: chunk\ndata: {json.dumps({'text': item})}\n\n"
                 else:
                     payload_json = _answer_to_schema(item).model_dump_json()
+                    _record_question(db, user, item)
                     yield f"event: done\ndata: {payload_json}\n\n"
         except Exception as exc:  # noqa: BLE001 -- must not hang an open stream
             yield f"event: error\ndata: {json.dumps({'detail': str(exc)})}\n\n"

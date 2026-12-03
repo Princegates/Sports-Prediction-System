@@ -15,7 +15,7 @@ from app.access import (
     issue_signup_trial,
     referral_stats,
 )
-from app import app_settings, mailer
+from app import activity, app_settings, mailer
 from app.api.deps import get_current_user, get_db, issue_session_token
 from app.api import rate_limit
 from app.api.rate_limit import enforce, enforce_key
@@ -705,11 +705,19 @@ def record_match_view(match_id: int, user: User = Depends(get_current_user), db:
     view = db.execute(
         select(MatchView).where(MatchView.user_id == user.id, MatchView.match_id == match_id)
     ).scalar_one_or_none()
+    # Logged for admins when it's a first look or the first since half an hour ago, so a page that
+    # re-posts the view as it refreshes doesn't fill the activity log.
+    fresh = view is None or utcnow() - view.viewed_at > dt.timedelta(minutes=30)
     if view is None:
         db.add(MatchView(user_id=user.id, match_id=match_id))
     else:
         view.viewed_at = utcnow()
     db.commit()
+    if fresh:
+        match = db.get(Match, match_id)
+        activity.record(db, user, "match.viewed", {
+            "match_id": match_id, "match": f"{match.home_team.name} vs {match.away_team.name}",
+        })
 
 
 @router.get("/history", response_model=list[MatchHistoryOut])

@@ -60,7 +60,7 @@ from app.api.routes_public import resolve_public_teaser_pick
 from app.api.serializers import access_code_to_schema, admin_pick_to_schema, admin_user_to_schema, featured_pick_to_schema, match_to_schema
 from app.betcode.selection import price_legs, resolve_legs_unpriced
 from app.config import get_settings
-from app import app_settings, mailer, slip_announcements, track_record
+from app import activity, app_settings, mailer, slip_announcements, track_record
 from app.db.models import AccessCode, AccessGrant, AdminPick, AuditLog, BookingSlip, ChatMessage, FeaturedPick, LivePrediction, Match, Prediction, SlipAnnouncement, User, WinningSlip
 from app.winning_slips import WinningSlipImageError, admin_winning_slip_to_schema, decode_image, image_data_url, winning_slip_to_schema
 from app.outcomes.registry import find_outcome
@@ -160,6 +160,7 @@ def audit_log(
     offset: int = 0,
     user_id: int | None = None,
     action: str | None = None,
+    category: str | None = None,
     since: dt.datetime | None = None,
     until: dt.datetime | None = None,
     db: Session = Depends(get_db),
@@ -169,7 +170,8 @@ def audit_log(
     account is either the actor or the target -- "what did they do" and
     "what happened to them" are both "their activity" from an admin's
     point of view, and most actions only ever populate one of the two
-    columns anyway."""
+    columns anyway. ``category`` narrows to accounts, usage (what members do
+    with the product), payments or admin actions -- see app.activity."""
 
     limit = max(1, min(limit, 200))
     offset = max(0, offset)
@@ -179,6 +181,10 @@ def audit_log(
         stmt = stmt.where(or_(AuditLog.actor_user_id == user_id, AuditLog.target_user_id == user_id))
     if action:
         stmt = stmt.where(AuditLog.action == action)
+    if category:
+        if category not in activity.CATEGORIES:
+            raise HTTPException(status_code=422, detail=f"category must be one of {', '.join(activity.CATEGORIES)}")
+        stmt = stmt.where(activity.category_condition(category))
     if since is not None:
         stmt = stmt.where(AuditLog.created_at >= since)
     if until is not None:

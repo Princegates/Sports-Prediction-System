@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { fetchAdminUsers, fetchAuditLog } from "../api";
 import type { AdminUser, AuditLogEntry } from "../types";
 import { ErrorState } from "../components/ErrorState";
@@ -26,6 +27,13 @@ export const ACTION_LABELS: Record<string, string> = {
   "payment.callback_received": "payment callback received from Hubtel",
   "referral.bonus_granted": "referral bonus granted",
   "booking_code.generated": "booking code generated",
+  "ai_generation.search": "built a slip (AI Generation)",
+  "ai_generation.random": "built a random slip",
+  "slip_assistant.request": "described a slip to the assistant",
+  "pick.explained": "asked why a pick",
+  "chat.asked": "asked Guda a question",
+  "match.viewed": "opened a match",
+  "selection.saved": "saved a selection",
   "betcode.shared": "slip shared by link",
   "automation.refresh_started": "daily refresh started on GitHub",
   "automation.refresh_already_running": "daily refresh already running on GitHub",
@@ -52,6 +60,39 @@ export const ACTION_LABELS: Record<string, string> = {
 
 const PAGE_SIZE = 50;
 
+/** The groups an admin reads the log by. "usage" is what members do with the product. */
+const CATEGORIES: { key: string; label: string; hint: string }[] = [
+  { key: "all", label: "Everything", hint: "Every recorded event" },
+  { key: "usage", label: "What members do", hint: "Slips built, matches opened, questions asked, picks explained, codes generated" },
+  { key: "accounts", label: "Sign-ins & accounts", hint: "Registrations, sign-ins, failed sign-ins, password and profile changes" },
+  { key: "payments", label: "Payments & access", hint: "Payments, access codes and grants, referral bonuses" },
+  { key: "admin", label: "Admin actions", hint: "Settings, picks, users and automation run by an admin" },
+];
+
+/** A plain sentence for the entries that record a member using the product; anything else falls back to the raw detail. */
+function describe(entry: AuditLogEntry): string | null {
+  const d = (entry.detail ?? {}) as Record<string, unknown>;
+  const s = (v: unknown) => (v === null || v === undefined || v === "" ? null : String(v));
+  switch (entry.action) {
+    case "ai_generation.search":
+      return `${s(d.legs) ?? 0} game${d.legs === 1 ? "" : "s"} (asked for up to ${s(d.max_legs) ?? "?"}) · ${s(d.style) ?? "standard"} · markets: ${s(d.markets) ?? "--"} · leagues: ${s(d.leagues) ?? "--"}`;
+    case "ai_generation.random":
+      return `${s(d.legs) ?? 0} games`;
+    case "slip_assistant.request":
+      return d.understood ? `understood: ${s(d.summary) ?? "--"}` : "couldn't be read";
+    case "pick.explained":
+      return `${s(d.market) ?? "?"}: ${s(d.selection) ?? "?"} (match ${s(d.match_id) ?? "?"}, ${d.source === "ai" ? "AI-written" : "built-in"})`;
+    case "chat.asked":
+      return `about: ${s(d.topic) ?? "--"}${d.ai_phrased ? " (AI-phrased)" : ""}`;
+    case "match.viewed":
+      return s(d.match);
+    case "selection.saved":
+      return `${s(d.legs) ?? 0} pick${d.legs === 1 ? "" : "s"}`;
+    default:
+      return null;
+  }
+}
+
 /** The full audit trail, filtered and paginated server-side -- the record
  * AdminUsers' old embedded widget only ever showed the most recent 100 rows
  * of, unfiltered. ``user_id`` filters by either side of a row (actor or
@@ -70,7 +111,10 @@ export function ActivityLog() {
   const [entries, setEntries] = useState<AuditLogEntry[] | null>(null);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
-  const [userId, setUserId] = useState("all");
+  // "View activity" on the Users page links here with ?user=<id>.
+  const [params, setParams] = useSearchParams();
+  const [userId, setUserId] = useState(params.get("user") ?? "all");
+  const [category, setCategory] = useState(params.get("category") ?? "all");
   const [action, setAction] = useState("all");
   const [since, setSince] = useState("");
   const [until, setUntil] = useState("");
@@ -94,6 +138,7 @@ export function ActivityLog() {
       offset: page * PAGE_SIZE,
       userId: userId === "all" ? undefined : Number(userId),
       action: action === "all" ? undefined : action,
+      category: category === "all" ? undefined : category,
       since: since ? new Date(since).toISOString() : undefined,
       until: untilInclusive,
     })
@@ -102,7 +147,7 @@ export function ActivityLog() {
         setTotal(p.total);
       })
       .catch((err) => setError(String(err instanceof Error ? err.message : err)));
-  }, [page, userId, action, since, until]);
+  }, [page, userId, action, category, since, until]);
 
   const userEmailById = useMemo(() => {
     const map = new Map<number, string>();
@@ -136,6 +181,15 @@ export function ActivityLog() {
     setPage(0);
   }
 
+  // Keep the address in step with the filters, so a member's trail can be bookmarked or shared with another admin.
+  useEffect(() => {
+    const next = new URLSearchParams();
+    if (userId !== "all") next.set("user", userId);
+    if (category !== "all") next.set("category", category);
+    setParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, category]);
+
   if (error) return <ErrorState message={error} />;
 
   return (
@@ -143,10 +197,26 @@ export function ActivityLog() {
       <div className="section-header">
         <h2>Activity Log</h2>
         <span className="meta">
-          Append-only record of sign-ins, registrations, status and settings changes, every
-          access-code and curated-pick action, and every generated booking code -- filtered and
-          paginated, not just the latest few hundred rows.
+          Everything members and admins do: sign-ins and registrations, what members do with the product
+          (slips built, matches opened, questions asked, picks explained), payments and access, and every
+          admin action. It records what was done, not what was typed. Pick a member to see their whole trail.
         </span>
+      </div>
+
+      <div className="filter-bar" style={{ marginBottom: 12 }} role="tablist" aria-label="Kind of activity">
+        {CATEGORIES.map((c) => (
+          <button
+            key={c.key}
+            type="button"
+            role="tab"
+            aria-selected={category === c.key}
+            title={c.hint}
+            className={`filter-chip${category === c.key ? " active" : ""}`}
+            onClick={() => changeFilter(() => setCategory(c.key))}
+          >
+            {c.label}
+          </button>
+        ))}
       </div>
 
       <div className="card card-pad" style={{ marginBottom: 20 }}>
@@ -227,12 +297,13 @@ export function ActivityLog() {
                 <td>{targetLabel(entry)}</td>
                 <td>{entry.ip ?? "--"}</td>
                 <td className="admin-audit-detail">
-                  {entry.detail
+                  {describe(entry) ??
+                    (entry.detail
                     ? Object.entries(entry.detail)
                         .filter(([, v]) => v !== null && v !== "")
                         .map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`)
                         .join(", ") || "--"
-                    : "--"}
+                    : "--")}
                 </td>
               </tr>
             ))}

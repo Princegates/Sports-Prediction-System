@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ActionMenu } from "../components/ActionMenu";
 import {
   activateUser,
@@ -57,6 +57,7 @@ const CODE_TONE: Record<AccessCode["status"], string> = {
 };
 
 export function AdminUsers() {
+  const navigate = useNavigate();
   const { user: currentUser } = useAuth();
   const [filter, setFilter] = useState<UserStatus | "all">("active");
   const [users, setUsers] = useState<AdminUser[] | null>(null);
@@ -656,7 +657,8 @@ export function AdminUsers() {
                       items={[
                         { label: "Extend", hidden: noAccessChange, onSelect: () => handleExtend(u.id) },
                         { label: "Revoke access", hidden: noAccessChange, onSelect: () => handleRevokeAccess(u) },
-                        { label: "AI limit", hidden: u.role === "superadmin", onSelect: () => handleSetAIGenerationLimit(u) },
+                        { label: "View activity", onSelect: () => navigate(`/app/admin/activity-log?user=${u.id}`) },
+                        { label: "Code limit", hidden: u.role === "superadmin", onSelect: () => handleSetAIGenerationLimit(u) },
                         { label: "Resend link", hidden: !u.activation_pending, onSelect: () => handleResendLink(u) },
                         { label: "Activate", hidden: !u.activation_pending, onSelect: () => handleActivate(u) },
                         { label: "Message", onSelect: () => startMessage(u.email) },

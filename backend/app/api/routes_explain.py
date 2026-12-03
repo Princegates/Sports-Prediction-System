@@ -10,7 +10,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app import match_explainer
+from app import activity, match_explainer
 from app.api.deps import get_db, require_active_access
 from app.api.rate_limit import enforce_key
 from app.api.schemas import ExplainPickIn, ExplainPickOut
@@ -33,6 +33,10 @@ def explain_pick(
         )
     except match_explainer.UnknownPick as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    activity.record(db, user, "pick.explained", {
+        "match_id": payload.match_id, "market": payload.market, "selection": payload.selection,
+        "source": result.source,
+    })
     # Only an admin is told why the AI wasn't used (a wrong model name, a rejected key, a refused text).
     admin_note = " | ".join(why) if user.role == "superadmin" and result.source == "built-in" and why else None
     return ExplainPickOut(text=result.text, source=result.source, admin_note=admin_note)

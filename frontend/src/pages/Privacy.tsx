@@ -25,8 +25,8 @@ const COLLECTED: { what: string; detail: string; why: string }[] = [
   {
     what: "How you use the service",
     detail:
-      "Matches you looked at, your booking code requests and settings, slips and selections you saved, and picks you chose. Your referral code and who you referred.",
-    why: "To run the features you use, enforce booking code limits, and show your history.",
+      "Matches you looked at, your booking code requests and settings, slips and selections you saved, and picks you chose. Your referral code and who you referred. A log of what you do on the site: slips you build, matches you open, picks you ask us to explain, questions you ask Guda (the topic, not the words), and when you sign in. Our admins can read this log.",
+    why: "To run the features you use, enforce booking code limits, show your history, help you when something goes wrong, and spot misuse. The log is deleted when you delete your account.",
   },
   {
     what: "Messages to Guda",

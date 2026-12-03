@@ -25,6 +25,7 @@ from __future__ import annotations
 from sqlalchemy import delete, update
 from sqlalchemy.orm import Session
 
+from app import activity
 from app.db.models import Base
 
 from app.db.models import (
@@ -88,6 +89,9 @@ def delete_user_account(db: Session, admin: User, target: User) -> None:
         delete(AuditLog).where(AuditLog.action == "payment.callback_received", AuditLog.target_user_id == user_id)
     )
 
+    # What the member did with the product (searches, matches opened, questions asked...) is theirs and goes
+    # with the account; the other entries are kept, only detached from it, as below.
+    db.execute(delete(AuditLog).where(AuditLog.actor_user_id == user_id, AuditLog.action.in_(sorted(activity.USAGE_ACTIONS))))
     db.execute(update(AuditLog).where(AuditLog.actor_user_id == user_id).values(actor_user_id=None, actor_email=None))
     db.execute(update(AuditLog).where(AuditLog.target_user_id == user_id).values(target_user_id=None))
 
