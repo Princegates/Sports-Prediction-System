@@ -6,7 +6,8 @@ and/or Claude), the real prompt, the real checking -- and says whether it was re
 smart the assistant really is, and to compare a prompt or model change before you ship it.
 
 It makes one model call per message (about 40), counted against the usage tables like a member's would be, so run
-it on purpose, not in a loop. Needs the same settings the live site has (a provider configured), so run it on the
+it on purpose, not in a loop. The per-member daily limits are skipped for this run (about 40 calls would exceed
+them); the site-wide ceiling still applies. Needs the same settings the live site has (a provider configured), so run it on the
 server or with DATABASE_URL pointing at the real database.
 
     python scripts/eval_slip_assistant.py                 # every case
@@ -58,7 +59,9 @@ def main() -> None:
         results = []
         for i, case in enumerate(cases, 1):
             why: list[str] = []
-            got = slip_request.understand(db, case.text, user_id=admin.id, errors=why, current=case.current)
+            got = slip_request.understand(
+                db, case.text, user_id=admin.id, errors=why, current=case.current, enforce_limits=False
+            )
             outcome = slip_eval.check(case, got, db, today)
             results.append(outcome)
             mark = {"pass": "PASS", "fail": "FAIL", "skip": "skip"}[outcome.status]

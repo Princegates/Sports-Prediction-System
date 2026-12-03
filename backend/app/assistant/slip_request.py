@@ -495,19 +495,29 @@ def _claude_model(db: Session) -> str:
     )
 
 
-def claude_within_limits(db: Session, user_id: int, now: dt.datetime) -> bool:
-    """This member's own daily allowance for Claude-read requests, and the site-wide ceiling shared with Guda's
-    smart mode (so there is one cap on the day's Claude calls). Counted from AssistantUsage over 24 hours."""
+def _usage_count(db: Session, *where) -> int:
+    return db.execute(select(func.count(AssistantUsage.id)).where(*where)).scalar_one()
 
-    since = now - dt.timedelta(hours=24)
-    count = lambda *where: db.execute(select(func.count(AssistantUsage.id)).where(*where)).scalar_one()  # noqa: E731
+
+def claude_user_allowance_left(db: Session, user_id: int, now: dt.datetime) -> bool:
+    """This member's own daily allowance for Claude-read requests (Settings: "Slip assistant: Claude requests per
+    user per day"), counted from AssistantUsage over 24 hours."""
+
     per_user = int(app_settings.get_value(db, "slip_assistant_claude_daily_per_user") or 0)
-    if count(AssistantUsage.user_id == user_id, AssistantUsage.kind == CLAUDE_USAGE_KIND,
-             AssistantUsage.created_at >= since) >= per_user:
-        return False
+    return _usage_count(db, AssistantUsage.user_id == user_id, AssistantUsage.kind == CLAUDE_USAGE_KIND,
+                        AssistantUsage.created_at >= now - dt.timedelta(hours=24)) < per_user
+
+
+def claude_site_ceiling_ok(db: Session, now: dt.datetime) -> bool:
+    """The site-wide ceiling, shared with Guda's smart mode so there is one cap on the day's Claude calls."""
+
     site_cap = int(app_settings.get_value(db, "assistant_agent_daily_total") or 0)
     both = (CLAUDE_USAGE_KIND, SMART_MODE_USAGE_KIND)
-    return count(AssistantUsage.kind.in_(both), AssistantUsage.created_at >= since) < site_cap
+    return _usage_count(db, AssistantUsage.kind.in_(both), AssistantUsage.created_at >= now - dt.timedelta(hours=24)) < site_cap
+
+
+def claude_within_limits(db: Session, user_id: int, now: dt.datetime) -> bool:
+    return claude_user_allowance_left(db, user_id, now) and claude_site_ceiling_ok(db, now)
 
 
 def _ready(db: Session, provider: str) -> bool:
@@ -518,20 +528,41 @@ def is_available(db: Session) -> bool:
     return any(_ready(db, p) for p in _order(db))
 
 
-def has_allowance(db: Session, user_id: int) -> bool:
-    return llm_quota_left(db, user_id)
+def has_allowance(db: Session, user_id: int, now: dt.datetime | None = None) -> bool:
+    """Whether at least one provider that is set up still has an allowance for this member. Each provider has
+    its own: Gemini's is the chat AI allowance, Claude's is the slip assistant's own."""
+
+    now = now or utcnow()
+    for provider in _order(db):
+        if not _ready(db, provider):
+            continue
+        if provider == "gemini" and llm_quota_left(db, user_id):
+            return True
+        if provider == "claude" and claude_within_limits(db, user_id, now):
+            return True
+    return False
 
 
 def _ask_claude(
-    db: Session, system_prompt: str, text: str, user_id: int, now: dt.datetime, errors: list[str] | None = None
+    db: Session, system_prompt: str, text: str, user_id: int, now: dt.datetime, errors: list[str] | None = None,
+    enforce_limits: bool = True,
 ) -> str | None:
     """Claude's reading of the request, or ``None``. Held to the member's own Claude allowance for these requests
     and the shared site-wide ceiling, and counted before the call is made."""
 
     from app.assistant import agent
 
-    if not _claude_ready(db) or not claude_within_limits(db, user_id, now):
+    def refuse(why: str) -> None:
+        if errors is not None:
+            errors.append(f"Claude: {why}")
         return None
+
+    if not _claude_ready(db):
+        return refuse("no Anthropic key is saved (Settings -> AI assistant -> Anthropic API key).")
+    if enforce_limits and not claude_user_allowance_left(db, user_id, now):
+        return refuse("this member's daily allowance is used up (Settings -> 'Slip assistant: Claude requests per user per day').")
+    if not claude_site_ceiling_ok(db, now):
+        return refuse("the site-wide daily ceiling is reached (Settings -> 'Smart-mode questions per day, whole site').")
     db.add(AssistantUsage(user_id=user_id, kind=CLAUDE_USAGE_KIND, created_at=now))
     db.commit()
     values = app_settings.all_values(db)
@@ -553,7 +584,7 @@ def _ask_claude(
 
 def understand(
     db: Session, text: str, *, user_id: int, now: dt.datetime | None = None, errors: list[str] | None = None,
-    current: dict | None = None,
+    current: dict | None = None, enforce_limits: bool = True,
 ) -> SlipRequest | None:
     """The settings a request asks for, or ``None`` when no configured
     provider could read it (off, over a daily allowance, a slow or garbled
@@ -562,11 +593,21 @@ def understand(
     has been paid for.
 
     ``current`` is the slip on the member's screen, when there is one, so a
-    follow-up ("make it safer", "drop Arsenal", "another one") can change it."""
+    follow-up ("make it safer", "drop Arsenal", "another one") can change it.
+    ``enforce_limits=False`` skips the per-member daily allowances (for the
+    admin's own scoring run); usage is still counted and the site-wide ceiling
+    still applies. Every ``None`` comes with its reason in ``errors``."""
+
+    def refuse(why: str) -> None:
+        if errors is not None:
+            errors.append(why)
+        return None
 
     text = (text or "").strip()[:MAX_REQUEST_LENGTH]
-    if not text or not is_available(db) or not llm_quota_left(db, user_id):
-        return None
+    if not text:
+        return refuse("the request was empty")
+    if not is_available(db):
+        return refuse("no AI provider is set up for the slip assistant (Settings -> AI assistant)")
     now = now or utcnow()
     current = _clean_current(current, db, now.date()) or None
     system_prompt = _system_prompt(db, now.date(), current)
@@ -574,11 +615,15 @@ def understand(
         if not _ready(db, provider):
             continue
         if provider == "gemini":
+            if enforce_limits and not llm_quota_left(db, user_id):
+                if errors is not None:
+                    errors.append("Gemini: this member's daily allowance is used up (Settings -> 'AI replies per user per day').")
+                continue
             db.add(AssistantUsage(user_id=user_id, kind=LLM_USAGE_KIND, created_at=now))
             db.commit()
             reply = llm.ask_json(db, system_prompt, text, errors=errors)
         else:
-            reply = _ask_claude(db, system_prompt, text, user_id, now, errors)
+            reply = _ask_claude(db, system_prompt, text, user_id, now, errors, enforce_limits)
         raw = _parse_json(reply) if reply else None
         if raw is not None:
             return sanitise(raw, db, now.date(), current)

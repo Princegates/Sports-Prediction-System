@@ -335,3 +335,81 @@ def test_only_an_admin_is_told_why_it_failed(db_session, auth_headers, monkeypat
     admin = client.post("/api/betcodes/assistant", json={"text": "y"}, headers=auth_headers)
     assert admin.status_code == 502
     assert "[Admin:" in admin.json()["detail"] and "HTTP 404" in admin.json()["detail"]
+
+
+# --- a failure always says why, and each provider has its own allowance -----------------------------------------
+
+
+def test_every_refusal_carries_its_reason(db_session, auth_user):
+    why: list[str] = []
+    assert slip_request.understand(db_session, "5 games", user_id=auth_user.id, errors=why) is None
+    assert any("no AI provider is set up" in w for w in why)
+
+    why = []
+    _gemini(db_session)
+    assert slip_request.understand(db_session, "   ", user_id=auth_user.id, errors=why) is None
+    assert why == ["the request was empty"]
+
+
+def test_an_exhausted_gemini_allowance_is_named_not_silent(db_session, auth_user):
+    _gemini(db_session)
+    app_settings.set_values(db_session, {"assistant_llm_daily_per_user": 1})
+    db_session.add(AssistantUsage(user_id=auth_user.id, kind="llm", created_at=utcnow()))
+    db_session.commit()
+    why: list[str] = []
+    assert slip_request.understand(db_session, "x", user_id=auth_user.id, errors=why) is None
+    assert any("Gemini" in w and "allowance is used up" in w for w in why)
+
+
+def test_claude_refusals_name_the_missing_key_and_each_limit(db_session, auth_user, monkeypatch):
+    _only_a_key(db_session)
+    _fake_claude(monkeypatch)
+    app_settings.set_values(db_session, {"slip_assistant_claude_daily_per_user": 1})
+    db_session.add(AssistantUsage(user_id=auth_user.id, kind="slip", created_at=utcnow()))
+    db_session.commit()
+    why: list[str] = []
+    assert slip_request.understand(db_session, "x", user_id=auth_user.id, errors=why) is None
+    assert any("Claude" in w and "daily allowance is used up" in w for w in why)
+
+    app_settings.set_values(db_session, {"slip_assistant_claude_daily_per_user": 99, "assistant_agent_daily_total": 1})
+    why = []
+    assert slip_request.understand(db_session, "x", user_id=auth_user.id, errors=why) is None
+    assert any("site-wide daily ceiling" in w for w in why)
+
+
+def test_a_claude_only_setup_is_not_blocked_by_an_exhausted_gemini_allowance(db_session, auth_user, monkeypatch):
+    _gemini(db_session)
+    _only_a_key(db_session)
+    _fake_claude(monkeypatch)
+    app_settings.set_values(db_session, {"slip_assistant_provider": "claude_only", "assistant_llm_daily_per_user": 1})
+    db_session.add(AssistantUsage(user_id=auth_user.id, kind="llm", created_at=utcnow()))   # Gemini's allowance gone
+    db_session.commit()
+    assert slip_request.has_allowance(db_session, auth_user.id)
+    assert slip_request.understand(db_session, "x", user_id=auth_user.id).criteria == {"max_legs": 7}
+
+
+def test_the_route_is_refused_only_when_no_provider_has_an_allowance_left(db_session, auth_headers, monkeypatch):
+    _gemini(db_session)
+    app_settings.set_values(db_session, {"assistant_llm_daily_per_user": 1})
+    from app.db.models import User
+
+    uid = db_session.query(User).filter_by(email="test-user@example.com").one().id
+    db_session.add(AssistantUsage(user_id=uid, kind="llm", created_at=utcnow()))
+    db_session.commit()
+    assert client.post("/api/betcodes/assistant", json={"text": "x"}, headers=auth_headers).status_code == 429
+
+
+def test_a_scoring_run_skips_the_per_member_limits_but_still_counts_and_keeps_the_site_ceiling(
+    db_session, auth_user, monkeypatch
+):
+    _only_a_key(db_session)
+    _fake_claude(monkeypatch)
+    app_settings.set_values(db_session, {"slip_assistant_claude_daily_per_user": 1})
+    for _ in range(3):   # three calls with a one-a-day allowance
+        assert slip_request.understand(db_session, "x", user_id=auth_user.id, enforce_limits=False) is not None
+    assert db_session.query(AssistantUsage).filter_by(user_id=auth_user.id, kind="slip").count() == 3
+
+    app_settings.set_values(db_session, {"assistant_agent_daily_total": 3})
+    why: list[str] = []
+    assert slip_request.understand(db_session, "x", user_id=auth_user.id, enforce_limits=False, errors=why) is None
+    assert any("site-wide daily ceiling" in w for w in why)
