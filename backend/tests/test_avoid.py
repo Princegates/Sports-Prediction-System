@@ -1,0 +1,146 @@
+"""Picks a member says to leave out ("no Under 4.5", "no draws") never appear on a slip."""
+
+from __future__ import annotations
+
+import datetime as dt
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.betcode.selection import select_legs_by_confidence, select_legs_near_odds, select_random_legs
+from app.db.models import Match, Prediction, Team
+from app.main import app
+from app.timeutil import utcnow
+
+BASE = utcnow()
+LEAGUE = "English Premier League"
+
+
+def _match(db, i, home=0.5, under45=0.93):
+    teams = [Team(name=f"Home{i}", league=LEAGUE, aliases=[]), Team(name=f"Away{i}", league=LEAGUE, aliases=[])]
+    db.add_all(teams)
+    db.commit()
+    m = Match(league=LEAGUE, season="2025-26", date=BASE + dt.timedelta(days=2, minutes=i),
+              home_team_id=teams[0].id, away_team_id=teams[1].id, status="SCHEDULED")
+    db.add(m)
+    db.commit()
+    draw = (1 - home) * 0.55
+    db.add(Prediction(
+        match_id=m.id, model_version="test", home_win=home, draw=draw, away_win=1 - home - draw,
+        over_probabilities={"0.5": 0.96, "1.5": 0.8, "2.5": 0.55, "3.5": 0.3, "4.5": 1 - under45},
+        btts_yes=0.5, btts_no=0.5, correct_score_probabilities={"2-1": 0.11}, most_likely_score="2-1",
+        most_likely_score_probability=0.11, global_outcome_market="Match Result", global_outcome_selection="Home Win",
+        global_outcome_probability=home, confidence="HIGH", data_quality_score=1.0, model_agreement_score=0.9,
+        explanation={"positive": [], "negative": []}, model_breakdown={},
+    ))
+    db.commit()
+    return m
+
+
+@pytest.fixture()
+def games(db_session):
+    return [_match(db_session, i, home=0.3 + 0.05 * i) for i in range(12)]
+
+
+def _picks(pick):
+    return {(leg.market, leg.selection) for leg in pick.legs}
+
+
+def test_a_pick_to_avoid_is_never_used(db_session, games):
+    base = dict(min_probability=0.5, max_legs=20, markets=("Total Goals 4.5",), whole_catalog=False)
+    assert ("Total Goals 4.5", "Under 4.5") in _picks(select_legs_by_confidence(db_session, **base))
+    avoiding = select_legs_by_confidence(db_session, avoid=frozenset({("Total Goals 4.5", "Under 4.5")}), **base)
+    assert ("Total Goals 4.5", "Under 4.5") not in _picks(avoiding)
+
+
+def test_a_whole_market_can_be_avoided(db_session, games):
+    wide = dict(min_probability=0.5, max_legs=20, whole_catalog=True)
+    assert any(m == "Match Result" for m, _ in _picks(select_legs_by_confidence(db_session, **wide)))
+    out = select_legs_by_confidence(db_session, avoid=frozenset({("Match Result", None)}), **wide)
+    assert all(m != "Match Result" for m, _ in _picks(out))
+
+
+def test_avoiding_applies_to_random_and_price_slips_too(db_session, games):
+    avoid = frozenset({("Total Goals 4.5", "Under 4.5"), ("Match Result", "Draw")})
+    random_pick = select_random_legs(db_session, min_probability=0.5, min_legs=10, max_legs=12, whole_catalog=True, avoid=avoid)
+    assert not (_picks(random_pick) & set(avoid))
+    near = select_legs_near_odds(db_session, target_odds=3.0, min_probability=0.5, whole_catalog=True, avoid=avoid)
+    assert not (_picks(near) & set(avoid))
+
+
+def test_the_route_takes_a_list_of_picks_to_avoid(db_session, games, auth_headers):
+    client = TestClient(app)
+    body = {"min_probability": 0.5, "max_legs": 20, "markets": ["Total Goals 4.5"], "leagues": [LEAGUE]}
+    with_it = client.post("/api/betcodes/suggest", json=body, headers=auth_headers).json()
+    assert any(l["selection"] == "Under 4.5" for l in with_it["legs"])
+    without = client.post("/api/betcodes/suggest", json={**body, "avoid": [{"market": "Total Goals 4.5", "selection": "Under 4.5"}]},
+                          headers=auth_headers).json()
+    assert all(l["selection"] != "Under 4.5" for l in without["legs"])
+
+
+# --- a different kind of bet on every game -----------------------------------------------------------------------
+
+
+def _varied(db, n=16):
+    """Games whose goal lines, result and BTTS all differ, so many kinds of bet qualify."""
+    out = []
+    for i in range(n):
+        m = _match(db, i, home=0.35 + 0.035 * i, under45=0.90 + 0.005 * (i % 4))
+        p = db.query(Prediction).filter_by(match_id=m.id).one()
+        p.over_probabilities = {"0.5": 0.93 + 0.004 * (i % 5), "1.5": 0.70 + 0.03 * (i % 6), "2.5": 0.40 + 0.04 * (i % 7),
+                                "3.5": 0.22 + 0.02 * (i % 5), "4.5": 0.07 + 0.01 * (i % 4)}
+        p.btts_yes, p.btts_no = 0.45 + 0.03 * (i % 6), 0.55 - 0.03 * (i % 6)
+        out.append(m)
+    db.commit()
+    return out
+
+
+def test_bet_groups_make_every_goal_line_one_kind_of_bet():
+    from app.betcode.selection import _bet_group
+
+    assert {_bet_group(m) for m in ("Total Goals 0.5", "Total Goals 4.5", "Home Goals 1.5", "HT Total Goals 2.5",
+                                    "2H Total Goals 0.5")} == {"Goals over/under"}
+    assert _bet_group("Handicap +3") == _bet_group("Asian Handicap -0.5") == "Handicap"
+    assert _bet_group("Total Corners 9.5") == _bet_group("Total Corners 11.5") == "Total Corners"
+    assert len({_bet_group(m) for m in ("Match Result", "Both Teams To Score", "Double Chance", "Draw No Bet")}) == 4
+
+
+def test_a_slip_with_no_market_chosen_uses_a_different_kind_of_bet_on_each_game(db_session):
+    _varied(db_session)
+    pick = select_legs_by_confidence(db_session, min_probability=0.5, max_legs=8, whole_catalog=True)
+    from app.betcode.selection import _bet_group
+
+    kinds = [_bet_group(leg.market) for leg in pick.legs]
+    assert len(pick.legs) >= 3 and len(set(kinds)) == len(kinds)
+    assert kinds.count("Goals over/under") <= 1
+
+
+def test_a_price_slip_with_no_market_chosen_is_varied_too(db_session):
+    from app.betcode.selection import _bet_group
+    from app.db.models import MatchOdds
+
+    for m in _varied(db_session):
+        for market, selection, price in (("Match Result", "Home Win", 1.6), ("Total Goals 1.5", "Over 1.5", 1.3),
+                                         ("Total Goals 0.5", "Over 0.5", 1.1), ("Both Teams To Score", "No", 1.7),
+                                         ("Double Chance", "1X", 1.25), ("Total Goals 4.5", "Under 4.5", 1.1)):
+            db_session.add(MatchOdds(match_id=m.id, bookmaker="Bet9ja", market=market, selection=selection, decimal_odds=price))
+    db_session.commit()
+    pick = select_legs_near_odds(db_session, target_odds=3.5, min_probability=0.5, whole_catalog=True)
+    kinds = [_bet_group(leg.market) for leg in pick.legs]
+    assert pick.legs and all(leg.decimal_odds for leg in pick.legs)
+    assert kinds.count("Goals over/under") <= 1 and len(set(kinds)) == len(kinds)
+
+
+def test_a_price_slip_repeats_a_kind_of_bet_only_when_the_target_needs_it(db_session):
+    from app.betcode.selection import _bet_group
+    from app.db.models import MatchOdds
+
+    for m in _varied(db_session):
+        for market, selection, price in (("Match Result", "Home Win", 1.6), ("Total Goals 1.5", "Over 1.5", 1.3),
+                                         ("Both Teams To Score", "No", 1.7)):
+            db_session.add(MatchOdds(match_id=m.id, bookmaker="Bet9ja", market=market, selection=selection, decimal_odds=price))
+    db_session.commit()
+    # Three kinds of bet are priced; 30 odds can't be reached with one leg of each, so kinds repeat -- and it gets there.
+    pick = select_legs_near_odds(db_session, target_odds=30, min_probability=0.5, whole_catalog=True)
+    assert 30 * 0.92 <= pick.combined_odds <= 30 * 1.15 and not pick.warnings
+    assert len({_bet_group(l.market) for l in pick.legs}) == 3 and len(pick.legs) > 3

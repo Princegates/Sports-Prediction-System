@@ -54,10 +54,9 @@ MAX_MARKETS = 12
 
 
 @lru_cache(maxsize=1)
-def market_names() -> tuple[str, ...]:
-    """Every market the system prices (the names the form's picker offers),
-    expanded from a synthetic prediction the same way the Markets page's own
-    catalog is."""
+def _catalog_outcomes() -> list:
+    """Outcomes of a synthetic prediction, expanded the way the Markets page's own catalog is: every market the
+    system prices and the selections each offers."""
 
     synthetic = SimpleNamespace(
         home_win=0.45, draw=0.28, away_win=0.27,
@@ -67,7 +66,55 @@ def market_names() -> tuple[str, ...]:
         model_breakdown={"poisson": {"lambda_home": 1.6, "lambda_away": 1.1, "lambda_home_ht": 0.7,
                                     "lambda_away_ht": 0.5, "lambda_home_corners": 6.0, "lambda_away_corners": 4.5}},
     )
-    return tuple(sorted({o.market for o in outcomes_from_prediction(synthetic)}))
+    return list(outcomes_from_prediction(synthetic))
+
+
+def market_names() -> tuple[str, ...]:
+    """Every market the system prices (the names the form's picker offers)."""
+
+    return tuple(sorted({o.market for o in _catalog_outcomes()}))
+
+
+def selections_by_market() -> dict[str, tuple[str, ...]]:
+    out: dict[str, list[str]] = {}
+    for o in _catalog_outcomes():
+        out.setdefault(o.market, [])
+        if o.selection not in out[o.market]:
+            out[o.market].append(o.selection)
+    return {m: tuple(s) for m, s in out.items()}
+
+
+MAX_AVOID = 12
+
+
+def _clean_avoid(items: object, notes: list[str] | None = None) -> list[dict]:
+    """Picks to leave out, as {"market", "selection"} (selection None = the whole market). Every name is checked
+    against what the system prices; one that isn't is dropped (and said, when ``notes`` is given)."""
+
+    if not isinstance(items, list):
+        return []
+    by_market = selections_by_market()
+    out: list[dict] = []
+    for item in items[: MAX_AVOID * 2]:
+        if not isinstance(item, dict):
+            continue
+        market = _match_name(item.get("market"), tuple(by_market))
+        if market is None:
+            if notes is not None:
+                notes.append(f"Skipped something to leave out that we don't price: {str(item.get('market'))[:40]}.")
+            continue
+        raw_selection = item.get("selection")
+        selection = None
+        if raw_selection not in (None, ""):
+            selection = _match_name(raw_selection, by_market[market])
+            if selection is None:
+                if notes is not None:
+                    notes.append(f"Skipped {str(raw_selection)[:30]}: {market} has no such pick.")
+                continue
+        entry = {"market": market, "selection": selection}
+        if entry not in out:
+            out.append(entry)
+    return out[:MAX_AVOID]
 
 
 def league_names(db: Session) -> list[str]:
@@ -118,6 +165,12 @@ def _examples() -> str:
 
 (current settings are on screen) "make it safer"
 {"intent":"refine","min_probability":0.85,"summary":"Raised the chance floor to 85%"}
+
+"10 games but no draws and no under 4.5"
+{"intent":"build","max_legs":10,"avoid":[{"market":"Match Result","selection":"Draw"},{"market":"Total Goals 4.5","selection":"Under 4.5"}],"summary":"10 games, leaving out draws and Under 4.5 goals"}
+
+(current settings are on screen) "exclude under 4.5 goals"
+{"intent":"refine","avoid":[{"market":"Total Goals 4.5","selection":"Under 4.5"}],"summary":"Leaving out Under 4.5 goals"}
 
 (current settings are on screen) "add 3 more games" / "3 more please" / "one more game"
 {"intent":"refine","add_games":3,"summary":"Adding 3 more games to the slip"}
@@ -171,6 +224,7 @@ Reply with ONE JSON object and nothing else. Keys (omit one, or use null, when t
 - "date_from" and "date_to": "YYYY-MM-DD", a single day (both the same) or a span. Today up to {MAX_DAYS_AHEAD} days ahead only. "today"/"tonight" -> today; "tomorrow"; "Saturday"; "this weekend" -> the coming Saturday to Sunday; "midweek" -> Tuesday to Thursday; "next week" -> next Monday to Sunday; "next 3 days" -> today to today+2.
 - "days_ahead": integer 1-{MAX_DAYS_AHEAD}, only for a loose span from now ("this week" -> 7) when dates would be false precision.
 - "target_odds": number 1.5-1000, the TOTAL price of the whole slip they want ("20 odds slip", "20x", "odds of 50", "something that pays 10 times"). The builder then chooses as many of the likeliest games as it takes to land near it, so do NOT set "max_legs" unless they also say how many games. Never for a single game's price.
+- "avoid": a list of picks the slip must NOT use, each {{"market": <name from the market list>, "selection": <the pick's own name>}}; omit "selection" to avoid a whole market. "no under 4.5 goals" -> {{"market":"Total Goals 4.5","selection":"Under 4.5"}}; "no draws" -> {{"market":"Match Result","selection":"Draw"}}; "no corners" -> the corners markets with no selection. This is different from "markets", which only lists the bet types to include. For "refine" return the whole list that should now apply (the on-screen list plus the new ones; an empty list clears it).
 - "style": "accumulator" for a long mixed slip of many short, likely legs ("acca", "accumulator", "mixed", "many games", 12 or more games), else omit.
 - "summary": one short sentence saying what you set ("12 games from the Premier League on Saturday, goals markets"). For "refine", say what changed.
 - "ignored": short strings for anything asked that this can't do (a stake, a guaranteed win, a named player, a price for one single game). Never promise a win; every game is a model estimate.
@@ -372,6 +426,13 @@ def sanitise(raw: dict, db: Session, today: dt.date, current: dict | None = None
         else:
             criteria.pop("target_odds", None)  # "refine" with no target, or one too small to mean a slip price
 
+    if "avoid" in raw and isinstance(raw.get("avoid"), list):
+        avoid = _clean_avoid(raw["avoid"], notes)
+        if avoid:
+            criteria["avoid"] = avoid
+        else:
+            criteria.pop("avoid", None)  # an empty list clears them
+
     if "markets" in raw and isinstance(raw.get("markets"), list):
         markets: list[str] = []
         for item in raw["markets"][: MAX_MARKETS * 2]:
@@ -472,6 +533,9 @@ def _clean_current(current: dict | None, db: Session, today: dt.date) -> dict:
          "days_ahead": current.get("days_ahead")}, today, [],
     )
     out.update(when)
+    avoid = _clean_avoid(current.get("avoid"))
+    if avoid:
+        out["avoid"] = avoid
     if current.get("style") == "accumulator":
         out["style"] = "accumulator"
     return out

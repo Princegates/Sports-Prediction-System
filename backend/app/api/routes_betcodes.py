@@ -25,6 +25,7 @@ from app import ai_generation_quota
 from app.api.deps import get_db, require_active_access
 from app.api.rate_limit import enforce_key
 from app.api.schemas import (
+    AvoidIn,
     AIGenerationQuotaOut,
     BettingSiteOut,
     MessageOut,
@@ -160,6 +161,7 @@ def suggest(
         max_legs=payload.max_legs if payload.max_legs is not None else 8,
         leagues=_ai_picks_leagues(tuple(payload.leagues)),
         teams=tuple(payload.teams),
+        avoid=frozenset((a.market, a.selection) for a in payload.avoid),
         days_ahead=payload.days_ahead,
         date_from=payload.date_from,
         date_to=payload.date_to,
@@ -262,6 +264,7 @@ def slip_assistant(
             max_legs=c.get("max_legs"), min_probability=c.get("min_probability"),
             target_odds=c.get("target_odds"),
             markets=c.get("markets", []), leagues=c.get("leagues", []), teams=c.get("teams", []),
+            avoid=[AvoidIn(**a) for a in c.get("avoid", [])],
             date_from=dt.date.fromisoformat(c["date_from"]) if c.get("date_from") else None,
             date_to=dt.date.fromisoformat(c["date_to"]) if c.get("date_to") else None,
             days_ahead=c.get("days_ahead"), style=c.get("style"),
@@ -294,6 +297,7 @@ def suggest_random(
         whole_catalog=not payload.markets,
         team_driven=True,
         teams=tuple(payload.teams),
+        avoid=frozenset((a.market, a.selection) for a in payload.avoid),
         leagues=_ai_picks_leagues(tuple(payload.leagues)),
         days_ahead=payload.days_ahead,
         date_from=payload.date_from,

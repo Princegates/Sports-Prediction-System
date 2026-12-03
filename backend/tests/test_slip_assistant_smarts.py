@@ -127,6 +127,23 @@ def test_a_refinement_changes_only_what_was_said(db_session, league):
     assert out.criteria["style"] == "accumulator" and out.criteria["leagues"] == ["English Premier League"]
 
 
+def test_picks_to_leave_out_are_checked_and_kept_across_a_follow_up(db_session, league):
+    out = S(db_session, {"intent": "build", "avoid": [
+        {"market": "total goals 4.5", "selection": "under 4.5"}, {"market": "Match Result", "selection": "Draw"},
+        {"market": "Total Corners 10.5"}, {"market": "Not A Market"}, {"market": "Match Result", "selection": "Banana"},
+    ]}, None)
+    assert out.criteria["avoid"] == [
+        {"market": "Total Goals 4.5", "selection": "Under 4.5"}, {"market": "Match Result", "selection": "Draw"},
+        {"market": "Total Corners 10.5", "selection": None},
+    ]
+    assert any("Not A Market" in n for n in out.notes) and any("Banana" in n for n in out.notes)
+    # On screen already: a refine that changes nothing about it keeps it; an empty list clears it.
+    on_screen = {**CURRENT, "avoid": [{"market": "Match Result", "selection": "Draw"}]}
+    assert S(db_session, {"intent": "refine", "min_probability": 0.8}, on_screen).criteria["avoid"] == [
+        {"market": "Match Result", "selection": "Draw"}]
+    assert "avoid" not in S(db_session, {"intent": "refine", "avoid": []}, on_screen).criteria
+
+
 def test_adding_games_is_its_own_request_that_keeps_the_slip(db_session, league):
     out = S(db_session, {"intent": "refine", "add_games": 3, "summary": "3 more"}, CURRENT)
     assert out.intent == "refine" and out.add_games == 3

@@ -55,6 +55,7 @@ import datetime as dt
 import hashlib
 import math
 import random
+import re
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -245,6 +246,23 @@ def _user_jitter(user_salt: int | None, match_id: int, market: str, selection: s
 
 def _market_family(market: str) -> str:
     return "Handicap" if market.startswith("Handicap ") else market
+
+
+_LINE_SUFFIX = re.compile(r"\s+[+-]?\d+(?:\.\d+)?$")
+# Every over/under line on goals is the same kind of bet however it is worded: a slip of "Over 1.5, Under 4.5,
+# Home goals over 0.5, 2H over 1.5" is one idea four times, not four different bets.
+_GOAL_LINE_TYPES = {"Total Goals", "Home Goals", "Away Goals", "HT Total Goals", "2H Total Goals"}
+
+
+def _bet_group(market: str) -> str:
+    """The kind of bet a market is, for a slip that wants a different kind on every game: the line is dropped
+    ("Total Corners 9.5" and "Total Corners 7.5" are both Total Corners, "Handicap +1" and "-3" both Handicap), and
+    all the goal over/under lines are one group."""
+
+    if market.startswith("Handicap ") or market.startswith("Asian Handicap"):
+        return "Handicap"
+    kind = _LINE_SUFFIX.sub("", market)
+    return "Goals over/under" if kind in _GOAL_LINE_TYPES else kind
 
 
 def _per_market_cap(max_legs: int, markets: tuple[str, ...]) -> int:
@@ -1135,6 +1153,7 @@ def select_legs_by_confidence(
     leagues: tuple[str, ...] = (),
     league: str | None = None,
     teams: tuple[str, ...] = (),
+    avoid: frozenset[tuple[str, str | None]] = frozenset(),
     days_ahead: int = DEFAULT_DAYS_AHEAD,
     date_from: dt.date | None = None,
     date_to: dt.date | None = None,
@@ -1159,13 +1178,13 @@ def select_legs_by_confidence(
     # not just the match's single strongest outcome -- otherwise a capped
     # market leaves that match with nothing else to offer.
     pool = _build_random_pool(
-        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, teams=teams, days_ahead=days_ahead,
+        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, teams=teams, avoid=avoid, days_ahead=days_ahead,
         date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids, exclude_legs=exclude_legs,
         whole_catalog=whole_catalog, team_driven=True,
     )
     candidates = [max(legs, key=lambda leg: leg.model_probability) for legs in pool.values()]
-    # Whole catalog (no market chosen): every leg a different market, each
-    # line its own -- never the same market twice on one slip.
+    # Whole catalog (no market chosen): every leg a different kind of bet -- all the goal lines count as one
+    # kind, each other market (and each handicap or corners line) as its own -- never the same kind twice.
     distinct = whole_catalog and not markets
     cap = 1 if distinct else _per_market_cap(max_legs, markets)
 
@@ -1193,7 +1212,7 @@ def select_legs_by_confidence(
     for leg in options:
         if len(chosen) >= max_legs:
             break
-        family = leg.market if distinct else _market_family(leg.market)
+        family = _bet_group(leg.market) if distinct else _market_family(leg.market)
         if leg.match_id in used_matches or per_market[family] >= cap:
             continue
         chosen.append(leg)
@@ -1246,6 +1265,7 @@ def select_legs_featuring_every_market(
     leagues: tuple[str, ...] = (),
     league: str | None = None,
     teams: tuple[str, ...] = (),
+    avoid: frozenset[tuple[str, str | None]] = frozenset(),
     days_ahead: int = DEFAULT_DAYS_AHEAD,
     date_from: dt.date | None = None,
     date_to: dt.date | None = None,
@@ -1293,12 +1313,12 @@ def select_legs_featuring_every_market(
     if not markets:
         return select_legs_by_confidence(
             db, min_probability=min_probability, max_legs=max_legs, markets=markets,
-            leagues=leagues, league=league, teams=teams, days_ahead=days_ahead, date_from=date_from, date_to=date_to,
+            leagues=leagues, league=league, teams=teams, avoid=avoid, days_ahead=days_ahead, date_from=date_from, date_to=date_to,
             exclude_match_ids=exclude_match_ids, exclude_legs=exclude_legs, user_salt=user_salt,
         )
 
     pool = _build_random_pool(
-        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, teams=teams,
+        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, teams=teams, avoid=avoid,
         days_ahead=days_ahead, date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids,
         exclude_legs=exclude_legs,
     )
@@ -1410,6 +1430,7 @@ def _build_random_pool(
     league: str | None,
     days_ahead: int,
     teams: tuple[str, ...] = (),
+    avoid: frozenset[tuple[str, str | None]] = frozenset(),
     date_from: dt.date | None = None,
     date_to: dt.date | None = None,
     exclude_match_ids: frozenset[int] = frozenset(),
@@ -1444,6 +1465,9 @@ def _build_random_pool(
     collapsing to one Leg per (match, market) bounds it to
     matches x distinct-markets-wanted, regardless of how many selections
     any one market happens to offer.
+
+    ``avoid`` is a set of (market, selection) picks never to use -- "no Under 4.5" -- or (market, None) for a whole
+    market, applied before each market's strongest selection is chosen so the next-best selection can stand in.
 
     ``exclude_legs`` is the Refresh button's finer-grained twin of
     ``exclude_match_ids``: (match_id, market) pairs already shown, dropped
@@ -1499,6 +1523,7 @@ def _build_random_pool(
         outcomes = [
             o for o in _honest_outcomes(prediction, calibration)
             if o.probability >= min_probability and _wanted(o, markets, whole_catalog) and _team_driven(o, rates)
+            and (o.market, o.selection) not in avoid and (o.market, None) not in avoid
         ]
         if not outcomes:
             continue
@@ -1543,6 +1568,7 @@ def select_random_legs(
     leagues: tuple[str, ...] = (),
     league: str | None = None,
     teams: tuple[str, ...] = (),
+    avoid: frozenset[tuple[str, str | None]] = frozenset(),
     days_ahead: int = DEFAULT_DAYS_AHEAD,
     date_from: dt.date | None = None,
     date_to: dt.date | None = None,
@@ -1571,7 +1597,7 @@ def select_random_legs(
 
     rng = rng or random.Random()
     pool = _build_random_pool(
-        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, teams=teams, days_ahead=days_ahead,
+        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, teams=teams, avoid=avoid, days_ahead=days_ahead,
         date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids, exclude_legs=exclude_legs,
         whole_catalog=whole_catalog, team_driven=team_driven,
     )
@@ -1793,6 +1819,7 @@ def select_legs_accumulator(
     leagues: tuple[str, ...] = (),
     league: str | None = None,
     teams: tuple[str, ...] = (),
+    avoid: frozenset[tuple[str, str | None]] = frozenset(),
     days_ahead: int = DEFAULT_DAYS_AHEAD,
     date_from: dt.date | None = None,
     date_to: dt.date | None = None,
@@ -1822,7 +1849,7 @@ def select_legs_accumulator(
     ceiling = max(ACCUMULATOR_CEILING, floor + 0.05)
     target = min(max(ACCUMULATOR_TARGET, floor), ceiling)
     pool = _build_random_pool(
-        db, min_probability=floor, markets=markets, leagues=leagues, league=league, teams=teams, days_ahead=days_ahead,
+        db, min_probability=floor, markets=markets, leagues=leagues, league=league, teams=teams, avoid=avoid, days_ahead=days_ahead,
         date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids, exclude_legs=exclude_legs,
     )
 
@@ -1947,6 +1974,7 @@ def select_legs_near_odds(
     leagues: tuple[str, ...] = (),
     league: str | None = None,
     teams: tuple[str, ...] = (),
+    avoid: frozenset[tuple[str, str | None]] = frozenset(),
     days_ahead: int = DEFAULT_DAYS_AHEAD,
     date_from: dt.date | None = None,
     date_to: dt.date | None = None,
@@ -1972,29 +2000,25 @@ def select_legs_near_odds(
         )
 
     pool = _build_random_pool(
-        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, teams=teams,
+        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, teams=teams, avoid=avoid,
         days_ahead=days_ahead, date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids,
         exclude_legs=exclude_legs, whole_catalog=whole_catalog, team_driven=True,
     )
     prices = _latest_prices_for(db, pool)
-    best_per_match: dict[int, Leg] = {}
-    for match_id, legs in pool.items():
-        priced = [
-            dataclasses.replace(leg, decimal_odds=prices[(leg.match_id, leg.market, leg.selection)][0],
-                                priced_by=prices[(leg.match_id, leg.market, leg.selection)][1])
-            for leg in legs
-            if (leg.match_id, leg.market, leg.selection) in prices
-            and prices[(leg.match_id, leg.market, leg.selection)][0] > 1.0
-        ]
-        if priced:
-            best_per_match[match_id] = max(priced, key=lambda leg: leg.model_probability)
-    remaining = sorted(
-        best_per_match.values(),
+    # Every priced leg of every game (a game's strongest pick in each market), likeliest first; one per game is
+    # used, and with no market chosen no two legs are the same kind of bet where the games allow it.
+    options: list[Leg] = []
+    for legs in pool.values():
+        for leg in legs:
+            quote = prices.get((leg.match_id, leg.market, leg.selection))
+            if quote is not None and quote[0] > 1.0:
+                options.append(dataclasses.replace(leg, decimal_odds=quote[0], priced_by=quote[1]))
+    options.sort(
         key=lambda leg: (-(leg.model_probability + _user_jitter(user_salt, leg.match_id, leg.market, leg.selection)),
                          leg.kickoff, leg.match_id, leg.market),
     )
-    considered = len(remaining)
-    if not remaining:
+    considered = len({leg.match_id for leg in options})
+    if not options:
         warnings.append(
             f"None of the games in this window both meet {min_probability:.0%} and have a stored bookmaker price, "
             "so a slip can't be built to a target price. Widen the dates or leagues, lower the accuracy, or "
@@ -2004,45 +2028,64 @@ def select_legs_near_odds(
                               warnings=warnings)
 
     low, high = target_odds * ODDS_BAND_BELOW, target_odds * ODDS_BAND_ABOVE
-    chosen: list[Leg] = []
-    product = 1.0
-    for _ in range(max_legs + ODDS_SWAP_LIMIT):
-        closers = [leg for leg in remaining if low <= product * leg.decimal_odds <= high] if len(chosen) < max_legs else []
-        if closers:
-            # Of the legs that finish the slip in the band, the one that lands closest to the target
-            # among the likelier half -- the first (likeliest) is taken unless another is clearly closer.
-            closer = min(closers[: max(1, len(closers) // 2)], key=lambda leg: abs(product * leg.decimal_odds - target_odds))
-            chosen.append(closer)
-            product *= closer.decimal_odds
-            break
-        nxt = next((leg for leg in remaining if product * leg.decimal_odds <= high), None) if len(chosen) < max_legs else None
-        if nxt is not None:
-            chosen.append(nxt)
-            remaining.remove(nxt)
-            product *= nxt.decimal_odds
-            continue
-        if product >= low:
-            break
-        # Out of games that fit under the band: trade one game for a longer-priced one (the smallest loss of
-        # likelihood that reaches the band, else the biggest step up), then try to add or close again.
-        best = None
-        for c in chosen:
-            for x in remaining:
-                if x.decimal_odds <= c.decimal_odds:
-                    continue
-                stepped = product / c.decimal_odds * x.decimal_odds
-                if stepped > high:
-                    continue
-                # Reaching the band beats not reaching it; among those that do, the smallest loss of likelihood.
-                score = (1, x.model_probability - c.model_probability) if stepped >= low else (0, stepped)
-                if best is None or score > best[0]:
-                    best = (score, c, x, stepped)
-        if best is None:
-            break
-        _, out_leg, in_leg, product = best
-        chosen[chosen.index(out_leg)] = in_leg
-        remaining.remove(in_leg)
-        remaining.append(out_leg)
+    kind = (lambda leg: _bet_group(leg.market)) if not markets else (lambda leg: leg.market)
+
+    def assemble(cap: int) -> tuple[list[Leg], float]:
+        chosen: list[Leg] = []
+        product = 1.0
+
+        def usable(leg: Leg, leaving: Leg | None = None) -> bool:
+            """One game once; no kind of bet more than ``cap`` times (``leaving`` is a leg being traded out)."""
+            others = [c for c in chosen if c is not leaving]
+            return all(c.match_id != leg.match_id for c in others) and sum(kind(c) == kind(leg) for c in others) < cap
+
+        for _ in range(max_legs + ODDS_SWAP_LIMIT):
+            available = [leg for leg in options if leg not in chosen and usable(leg)]
+            closers = [leg for leg in available if low <= product * leg.decimal_odds <= high] if len(chosen) < max_legs else []
+            if closers:
+                # Of the legs that finish the slip in the band, the one that lands closest to the target
+                # among the likelier half -- the first (likeliest) is taken unless another is clearly closer.
+                closer = min(closers[: max(1, len(closers) // 2)], key=lambda leg: abs(product * leg.decimal_odds - target_odds))
+                chosen.append(closer)
+                product *= closer.decimal_odds
+                break
+            nxt = next((leg for leg in available if product * leg.decimal_odds <= high), None) if len(chosen) < max_legs else None
+            if nxt is not None:
+                chosen.append(nxt)
+                product *= nxt.decimal_odds
+                continue
+            if product >= low:
+                break
+            # Out of games that fit under the band: trade one game for a longer-priced one (the smallest loss of
+            # likelihood that reaches the band, else the biggest step up), then try to add or close again.
+            best = None
+            for c in chosen:
+                for x in options:
+                    if x in chosen or x.decimal_odds <= c.decimal_odds or not usable(x, leaving=c):
+                        continue
+                    stepped = product / c.decimal_odds * x.decimal_odds
+                    if stepped > high:
+                        continue
+                    # Reaching the band beats not reaching it; among those that do, the smallest loss of likelihood.
+                    score = (1, x.model_probability - c.model_probability) if stepped >= low else (0, stepped)
+                    if best is None or score > best[0]:
+                        best = (score, c, x, stepped)
+            if best is None:
+                break
+            _, out_leg, in_leg, product = best
+            chosen[chosen.index(out_leg)] = in_leg
+            if product >= low:
+                break
+        return chosen, product
+
+    # Different kinds of bet first; only when the prices can't reach the band that way is a kind used twice, then
+    # three times, and so on, so the slip is as varied as the target allows.
+    caps = [max(1, math.ceil(max_legs / len({kind(leg) for leg in options})))] if markets else [1, 2, 3, 4, max_legs]
+    chosen, product = [], 1.0
+    for cap in caps:
+        attempt, attempt_product = assemble(cap)
+        if not chosen or abs(math.log(attempt_product / target_odds)) < abs(math.log(max(product, 1e-9) / target_odds)) or attempt_product >= low:
+            chosen, product = attempt, attempt_product
         if product >= low:
             break
 

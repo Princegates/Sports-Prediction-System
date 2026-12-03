@@ -1052,6 +1052,14 @@ class ExcludedLegIn(BaseModel):
     market: str
 
 
+class AvoidIn(BaseModel):
+    """A pick never to use -- "no Under 4.5" is market "Total Goals 4.5", selection "Under 4.5". Leave the selection
+    out to avoid the whole market ("no corners")."""
+
+    market: str = Field(max_length=64)
+    selection: str | None = Field(default=None, max_length=32)
+
+
 class SuggestCriteriaIn(BaseModel):
     """What POST /api/betcodes/suggest searches with -- no target price, no
     bookmaker: the result is meant to be booked directly with a betting site
@@ -1070,6 +1078,8 @@ class SuggestCriteriaIn(BaseModel):
     leagues: list[str] = []
     # Only games involving one of these teams (home or away), by their exact names -- empty = any team.
     teams: list[str] = Field(default_factory=list, max_length=8)
+    # Picks never to use ("no Under 4.5", "no draws"); a market with no selection is avoided whole.
+    avoid: list[AvoidIn] = Field(default_factory=list, max_length=20)
     days_ahead: int = 7
     # A calendar pick (frontend/src/components/FixtureCalendar.tsx) takes
     # over from days_ahead when set -- see
@@ -1126,6 +1136,7 @@ class SlipRequestCriteriaIn(BaseModel):
     markets: list[str] = Field(default_factory=list, max_length=20)
     leagues: list[str] = Field(default_factory=list, max_length=20)
     teams: list[str] = Field(default_factory=list, max_length=8)
+    avoid: list[AvoidIn] = Field(default_factory=list, max_length=20)
     date_from: dt.date | None = None
     date_to: dt.date | None = None
     days_ahead: int | None = None
@@ -1155,6 +1166,7 @@ class SlipRequestCriteriaOut(BaseModel):
     markets: list[str] = []
     leagues: list[str] = []
     teams: list[str] = []
+    avoid: list[AvoidIn] = []
     # One day is date_from == date_to; a span is two different dates; neither means days_ahead.
     date_from: dt.date | None = None
     date_to: dt.date | None = None
@@ -1190,6 +1202,7 @@ class SuggestRandomCriteriaIn(BaseModel):
     markets: list[str] = []
     leagues: list[str] = []
     teams: list[str] = Field(default_factory=list, max_length=8)
+    avoid: list[AvoidIn] = Field(default_factory=list, max_length=20)
     days_ahead: int = 7
     date_from: dt.date | None = None
     date_to: dt.date | None = None

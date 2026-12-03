@@ -37,7 +37,7 @@ import { useAuth } from "../lib/AuthContext";
 import { codesLeftOf, useAIGenerationQuota } from "../lib/aiQuota";
 import { useIsMobile } from "../lib/useIsMobile";
 import { takePendingSlip } from "../lib/pendingSlip";
-import type { AdminPick, BetCodePick, SlipAssistantCurrent, SlipAssistantResult, ExcludedLeg, MarketSummary, MatchSummary, PublicTeaserPick, SuggestCriteria, SuggestedLeg, SuggestedPicks } from "../types";
+import type { AdminPick, AvoidPick, BetCodePick, SlipAssistantCurrent, SlipAssistantResult, ExcludedLeg, MarketSummary, MatchSummary, PublicTeaserPick, SuggestCriteria, SuggestedLeg, SuggestedPicks } from "../types";
 import { chanceLabel } from "../lib/odds";
 import { RISK_LABELS, riskOf, systemSlipTitle } from "../lib/risk";
 import { ResultRiskNotice, SettingsRiskNotice } from "../components/RiskNotice";
@@ -254,6 +254,8 @@ export function BetCodes() {
   // date picker can't show. The span applies only while the date controls are as the assistant left them
   // (`key`), so touching either one hands the dates back to the form.
   const [teams, setTeams] = useState<string[]>([]);
+  // Picks the slip must not use ("no Under 4.5"), set by the describe-your-slip box.
+  const [avoid, setAvoid] = useState<AvoidPick[]>([]);
   const [assistantRange, setAssistantRange] = useState<{ from: string; to: string; key: string } | null>(null);
   const dayKey = `${selectedDate ?? ""}|${daysAhead}`;
   const range = assistantRange && assistantRange.key === dayKey ? assistantRange : null;
@@ -408,6 +410,7 @@ export function BetCodes() {
       markets,
       min_probability: minProbability,
       target_odds: targetOdds ?? undefined,
+      avoid,
       leagues: selectedLeagues,
       teams,
       days_ahead: daysAhead,
@@ -562,6 +565,8 @@ export function BetCodes() {
     setFeatureAllMarkets(false);
     setSelectedLeagues(leagues);
     setTeams(c.teams);
+    const toAvoid = c.avoid ?? [];
+    setAvoid(toAvoid);
     setSelectedDate(oneDay);
     setDaysAhead(days);
     // The span is only honoured while the date controls stay as set here (see dayKey).
@@ -574,7 +579,7 @@ export function BetCodes() {
       () =>
         suggestPicks({
           max_legs: odds && c.max_legs == null ? undefined : legs, target_odds: odds,
-          min_probability: floor, markets: c.markets, leagues, teams: c.teams,
+          min_probability: floor, markets: c.markets, leagues, teams: c.teams, avoid: toAvoid,
           days_ahead: days, date_from: span ? span.from : oneDay, date_to: span ? span.to : oneDay,
           feature_all_markets: false, style: accumulator ? "accumulator" : undefined,
         }),
@@ -627,6 +632,7 @@ export function BetCodes() {
       max_legs: maxLegs,
       min_probability: minProbability,
       target_odds: targetOdds,
+      avoid,
       markets,
       leagues: selectedLeagues,
       teams,
@@ -648,7 +654,7 @@ export function BetCodes() {
     return runPreview(
       () =>
         suggestRandomPicks({
-          leagues: selectedLeagues, teams, days_ahead: daysAhead,
+          leagues: selectedLeagues, teams, avoid, days_ahead: daysAhead,
           date_from: range ? range.from : selectedDate, date_to: range ? range.to : selectedDate,
           exclude_legs: exclude,
         }),
@@ -868,6 +874,22 @@ export function BetCodes() {
         getCurrent={currentSettings}
         onResult={runFromAssistant}
       />
+      {avoid.length > 0 && (
+        <div className="filter-bar" style={{ marginBottom: 16 }} aria-label="Picks this slip leaves out">
+          <span className="meta">Leaving out:</span>
+          {avoid.map((a) => (
+            <button
+              key={`${a.market}|${a.selection ?? ""}`}
+              type="button"
+              className="filter-chip active"
+              title="Stop leaving this out"
+              onClick={() => setAvoid((prev) => prev.filter((x) => !(x.market === a.market && x.selection === a.selection)))}
+            >
+              {a.selection ?? a.market} ✕
+            </button>
+          ))}
+        </div>
+      )}
       {teams.length > 0 && (
         <div className="filter-bar" style={{ marginBottom: 16 }} aria-label="Teams this slip is limited to">
           <span className="meta">Only games with:</span>

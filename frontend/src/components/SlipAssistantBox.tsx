@@ -2,15 +2,45 @@ import { useEffect, useState } from "react";
 import { askSlipAssistant, fetchSlipAssistantAvailable } from "../api";
 import type { SlipAssistantCurrent, SlipAssistantResult } from "../types";
 
+// Things people really ask for; a handful is shown at a time and "More ideas" shows others.
 const EXAMPLES = [
   "12 safe goals games from the Premier League on Saturday",
-  "Arsenal and Chelsea games this week, double chance",
   "A 20 odds slip",
+  "A 50 odds slip from La Liga this weekend",
+  "Arsenal and Chelsea games this week, double chance",
+  "Just Man City matches",
+  "Barca and Real Madrid",
   "A long mixed accumulator, 20 games, this weekend",
+  "5 games where both teams score, tomorrow",
+  "Double chance bets for today",
+  "First half goals, 6 games",
+  "10 games, no draws",
+  "Bundesliga tonight, nothing too risky",
+  "Likely games from the big leagues, no under 4.5 goals",
+  "5 risky games, big reward",
+  "Ligue 1 this weekend, 8 games",
 ];
+const EXAMPLES_SHOWN = 6;
+
+function pickExamples(): string[] {
+  const pool = [...EXAMPLES];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, EXAMPLES_SHOWN);
+}
 
 // Once there is a slip on screen the box works on it: these change it instead of starting over.
-const FOLLOW_UPS = ["Make it safer", "Add 3 more games", "Different games", "Only the Premier League"];
+const FOLLOW_UPS = [
+  "Make it safer",
+  "A bit riskier",
+  "Add 3 more games",
+  "Different games",
+  "Only the Premier League",
+  "No draws",
+  "Make it 20 odds",
+];
 
 /** "Describe your slip": a member types what they want, in their own words, and the AI reads it into the
  * form's settings. It only fills in settings -- the page then builds the slip from our own data exactly as the
@@ -38,6 +68,7 @@ export function SlipAssistantBox({
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [last, setLast] = useState<SlipAssistantResult | null>(null);
+  const [examples, setExamples] = useState<string[]>(pickExamples);
 
   useEffect(() => {
     let cancelled = false;
@@ -72,7 +103,7 @@ export function SlipAssistantBox({
   }
 
   const askedBack = last && (last.intent === "question" || last.intent === "other");
-  const chips = hasSlip ? FOLLOW_UPS : EXAMPLES;
+  const chips = hasSlip ? FOLLOW_UPS : examples;
 
   return (
     <div className="card card-pad slip-assistant" style={{ marginBottom: 20 }}>
@@ -116,6 +147,17 @@ export function SlipAssistantBox({
             {ex}
           </button>
         ))}
+        {!hasSlip && (
+          <button
+            type="button"
+            className="filter-chip"
+            onClick={() => setExamples(pickExamples())}
+            disabled={reading || busy}
+            title="Show different example requests"
+          >
+            More ideas ↻
+          </button>
+        )}
       </div>
       {askedBack && (
         <p className="setting-note" style={{ marginTop: 10, marginBottom: 0 }} role="status">

@@ -800,6 +800,8 @@ export interface OutcomesResponse {
  * bookmaker: the result is meant to be booked directly with a betting site
  * (POST /picks), which prices the slip itself. */
 export interface SuggestCriteria {
+  /** Picks never to use ("no Under 4.5", "no draws"). */
+  avoid?: AvoidPick[];
   min_probability?: number | null;
   max_legs?: number | null;
   /** Build a slip priced near this total ("20 odds"), from games with a real stored bookmaker price. */
@@ -848,7 +850,15 @@ export interface ExcludedLeg {
  * together set the leg-count range (the backend clamps both to [10, 20]
  * regardless of what's sent), picked in random order rather than
  * safest-first. */
+/** A pick a slip must not use: "no Under 4.5" is market "Total Goals 4.5", selection "Under 4.5"; a null selection
+ * avoids the whole market. */
+export interface AvoidPick {
+  market: string;
+  selection: string | null;
+}
+
 export interface SuggestRandomCriteria {
+  avoid?: AvoidPick[];
   min_probability?: number | null;
   min_legs?: number;
   max_legs?: number;
@@ -1065,6 +1075,7 @@ export interface SlipAssistantResult {
     min_probability: number | null;
     /** The whole slip's price the member asked for ("20 odds slip"). */
     target_odds: number | null;
+    avoid?: AvoidPick[];
     markets: string[];
     leagues: string[];
     teams: string[];
@@ -1082,6 +1093,7 @@ export interface SlipAssistantCurrent {
   max_legs: number;
   min_probability: number;
   target_odds?: number | null;
+  avoid?: AvoidPick[];
   markets: string[];
   leagues: string[];
   teams: string[];
