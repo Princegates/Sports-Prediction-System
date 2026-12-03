@@ -20,7 +20,7 @@ from app.timeutil import utcnow
 from app import app_settings
 from app.assistant import agent, llm, memory, nlu, responder
 from app.assistant.responder import Answer
-from app.db.models import AssistantUsage, ChatMessage
+from app.db.models import AssistantUsage, ChatMessage, User
 
 MAX_MESSAGE_LENGTH = 1000
 HISTORY_LIMIT = 100
@@ -40,6 +40,16 @@ def _validate(message: str) -> str:
     return text
 
 
+def is_superadmin(db: Session, user_id: int | None) -> bool:
+    """Only the super admin has unlimited AI requests: every daily allowance below (and the site-wide ceiling on
+    Claude calls) is skipped for them. Ordinary admins are limited like any member. Their requests are still
+    counted, so the Activity Log and the site-wide figures stay true."""
+
+    if user_id is None:
+        return False
+    return db.execute(select(User.role).where(User.id == user_id)).scalar_one_or_none() == "superadmin"
+
+
 def llm_quota_left(db: Session, user_id: int, now: dt.datetime | None = None) -> bool:
     """Whether ``user_id`` may still use the optional LLM today
     (``assistant_llm_daily_per_user`` calls per rolling 24 hours). Past it,
@@ -47,6 +57,8 @@ def llm_quota_left(db: Session, user_id: int, now: dt.datetime | None = None) ->
     phrasing -- so a heavy user, or a script, can't run up a provider bill
     or burn a free tier's shared daily allowance for everyone."""
 
+    if is_superadmin(db, user_id):
+        return True
     limit = int(app_settings.get_value(db, "assistant_llm_daily_per_user") or 0)
     now = now or utcnow()
     # Counted from AssistantUsage, not chat history: history can be cleared.

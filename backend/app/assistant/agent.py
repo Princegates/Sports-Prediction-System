@@ -618,6 +618,10 @@ def within_limits(db: Session, user_id: int, now: dt.datetime | None = None) -> 
     each run and which members can't delete -- not from chat history, which
     they can clear, and which only ever held the runs that succeeded."""
 
+    from app.assistant.engine import is_superadmin  # engine imports this module
+
+    if is_superadmin(db, user_id):
+        return True
     v = _settings(db)
     since = (now or utcnow()) - dt.timedelta(hours=24)
     base = select(func.count(AssistantUsage.id)).where(

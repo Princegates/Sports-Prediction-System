@@ -38,7 +38,7 @@ from sqlalchemy.orm import Session
 
 from app import app_settings
 from app.assistant import llm
-from app.assistant.engine import LLM_USAGE_KIND, llm_quota_left
+from app.assistant.engine import LLM_USAGE_KIND, is_superadmin, llm_quota_left
 from app.db.models import AssistantUsage, Match, Team
 from app.outcomes.registry import outcomes_from_prediction
 from app.timeutil import utcnow
@@ -503,6 +503,8 @@ def claude_user_allowance_left(db: Session, user_id: int, now: dt.datetime) -> b
     """This member's own daily allowance for Claude-read requests (Settings: "Slip assistant: Claude requests per
     user per day"), counted from AssistantUsage over 24 hours."""
 
+    if is_superadmin(db, user_id):
+        return True
     per_user = int(app_settings.get_value(db, "slip_assistant_claude_daily_per_user") or 0)
     return _usage_count(db, AssistantUsage.user_id == user_id, AssistantUsage.kind == CLAUDE_USAGE_KIND,
                         AssistantUsage.created_at >= now - dt.timedelta(hours=24)) < per_user
@@ -517,6 +519,8 @@ def claude_site_ceiling_ok(db: Session, now: dt.datetime) -> bool:
 
 
 def claude_within_limits(db: Session, user_id: int, now: dt.datetime) -> bool:
+    if is_superadmin(db, user_id):
+        return True
     return claude_user_allowance_left(db, user_id, now) and claude_site_ceiling_ok(db, now)
 
 
@@ -561,7 +565,7 @@ def _ask_claude(
         return refuse("no Anthropic key is saved (Settings -> AI assistant -> Anthropic API key).")
     if enforce_limits and not claude_user_allowance_left(db, user_id, now):
         return refuse("this member's daily allowance is used up (Settings -> 'Slip assistant: Claude requests per user per day').")
-    if not claude_site_ceiling_ok(db, now):
+    if not is_superadmin(db, user_id) and not claude_site_ceiling_ok(db, now):
         return refuse("the site-wide daily ceiling is reached (Settings -> 'Smart-mode questions per day, whole site').")
     db.add(AssistantUsage(user_id=user_id, kind=CLAUDE_USAGE_KIND, created_at=now))
     db.commit()

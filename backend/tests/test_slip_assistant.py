@@ -256,6 +256,43 @@ def test_the_site_wide_claude_ceiling_counts_slips_and_guda_together(db_session,
     assert slip_request.understand(db_session, "x", user_id=auth_user.id) is None   # 2 of 2 used between them
 
 
+def _person(db, role):
+    from app.db.models import User
+
+    u = User(email=f"{role}@example.com", name=role, password_hash="x", role=role, status="active")
+    db.add(u)
+    db.commit()
+    return u
+
+
+def test_only_the_super_admin_has_unlimited_ai_requests(db_session, monkeypatch):
+    from app.assistant import agent
+    from app.assistant.engine import llm_quota_left
+
+    _only_a_key(db_session)
+    _fake_claude(monkeypatch)
+    app_settings.set_values(db_session, {
+        "slip_assistant_claude_daily_per_user": 1, "assistant_llm_daily_per_user": 1,
+        "assistant_agent_daily_per_user": 1, "assistant_agent_daily_total": 3,
+    })
+    boss, admin, member = (_person(db_session, r) for r in ("superadmin", "admin", "user"))
+    now = utcnow()
+    for u in (boss, admin, member):  # everyone has used their one request of each kind, and the site is at its ceiling
+        db_session.add_all([AssistantUsage(user_id=u.id, kind=k, created_at=now) for k in ("slip", "llm", "agent")])
+    db_session.commit()
+
+    for u, unlimited in ((boss, True), (admin, False), (member, False)):
+        assert llm_quota_left(db_session, u.id) is unlimited
+        assert slip_request.claude_within_limits(db_session, u.id, now) is unlimited
+        assert agent.within_limits(db_session, u.id, now) is unlimited
+        assert slip_request.has_allowance(db_session, u.id, now) is unlimited
+    # ...and their requests still go through and are still counted.
+    before = db_session.query(AssistantUsage).filter_by(user_id=boss.id, kind="slip").count()
+    assert slip_request.understand(db_session, "five games", user_id=boss.id) is not None
+    assert db_session.query(AssistantUsage).filter_by(user_id=boss.id, kind="slip").count() == before + 1
+    assert slip_request.understand(db_session, "five games", user_id=admin.id) is None
+
+
 def test_claude_is_not_offered_without_a_key_whatever_smart_mode_says(db_session):
     app_settings.set_values(db_session, {"assistant_agent_enabled": True})
     assert slip_request.is_available(db_session) is False
