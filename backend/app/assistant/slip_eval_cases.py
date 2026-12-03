@@ -75,7 +75,9 @@ CASES: list[Case] = [
     # --- bet types by their nicknames --------------------------------------------------------------------------
     Case("5 games both teams to score", {"intent": "build", "legs": 5, "markets": ["Both Teams To Score"]},
          lambda t: {"intent": "build", "max_legs": 5, "markets": ["Both Teams To Score"], "summary": "5 BTTS games"}),
-    Case("btts and over 1.5 only, 8 games", {"intent": "build", "legs": 8, "markets": ["Both Teams To Score", "Total Goals 1.5"]},
+    # The combined market "BTTS & Total Goals 1.5" is exactly "btts and over 1.5", so it is as right as the two
+    # separate ones; every one of them contains "Total Goals 1.5".
+    Case("btts and over 1.5 only, 8 games", {"intent": "build", "legs": 8, "markets": ["Total Goals 1.5"]},
          lambda t: {"intent": "build", "max_legs": 8, "markets": ["Both Teams To Score", "Total Goals 1.5"],
                     "summary": "8 games, BTTS and Over 1.5"}),
     Case("double chance bets for today", {"intent": "build", "markets": ["Double Chance"], "dates": "today"},

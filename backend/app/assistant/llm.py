@@ -52,6 +52,7 @@ rotation or provider swap is a setting, not a redeploy:
 from __future__ import annotations
 
 import logging
+import time
 
 import requests
 from sqlalchemy.orm import Session
@@ -94,6 +95,10 @@ def _values_configured(values: dict) -> bool:
     return bool(values["assistant_llm_enabled"] and values["assistant_llm_base_url"])
 
 
+TRANSIENT_STATUSES = (503, 504)
+TRANSIENT_RETRY_SECONDS = 1.5
+
+
 def _call(
     values: dict, system_prompt: str, user_content: str, *, max_tokens: int,
     json_mode: bool = False, temperature: float = 0.3,
@@ -122,12 +127,19 @@ def _call(
         payload["response_format"] = {"type": "json_object"}
 
     timeout = values["assistant_llm_timeout"]
+    # Two tries at most, whichever reason uses the second: a provider that rejects JSON mode is retried without it,
+    # and one that is briefly overloaded (503 "high demand", 504) gets a second go after a short pause.
     for attempt in range(2):
         try:
             response = requests.post(url, json=payload, headers=headers, timeout=timeout)
-            if "response_format" in payload and attempt == 0 and getattr(response, "status_code", 200) == 400:
+            status = getattr(response, "status_code", 200)
+            if "response_format" in payload and attempt == 0 and status == 400:
                 logger.warning("Assistant LLM rejected JSON mode (%s); retrying without it", response.text[:300])
                 payload.pop("response_format")
+                continue
+            if attempt == 0 and status in TRANSIENT_STATUSES:
+                logger.warning("Assistant LLM briefly unavailable (HTTP %s); trying once more", status)
+                time.sleep(TRANSIENT_RETRY_SECONDS)
                 continue
             response.raise_for_status()
             choice = response.json()["choices"][0]

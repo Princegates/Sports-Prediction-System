@@ -8,6 +8,8 @@ grounded text to be faithful to at all. See llm.py's own module docstring.
 
 from __future__ import annotations
 
+import pytest
+
 from app import app_settings
 from app.assistant import llm
 
@@ -110,3 +112,49 @@ def test_llm_use_is_capped_per_user_per_day(db_session, monkeypatch):
 
     assert [r.general_chat or r.rewritten for r in results] == [True, True, False]
     assert len(calls) == 2
+
+
+# --- a briefly overloaded provider gets one more try ------------------------------------------------------------
+
+
+class _Resp:
+    def __init__(self, status, content=""):
+        self.status_code, self.text, self._content = status, "overloaded", content
+
+    def raise_for_status(self):
+        import requests
+        if self.status_code >= 400:
+            err = requests.HTTPError(f"{self.status_code}")
+            err.response = self
+            raise err
+
+    def json(self):
+        return {"choices": [{"message": {"content": self._content}, "finish_reason": "stop"}]}
+
+
+_VALUES = {"assistant_llm_base_url": "https://x.test/v1", "assistant_llm_api_key": "k",
+           "assistant_llm_model": "m", "assistant_llm_timeout": 20.0}
+
+
+def test_a_503_is_retried_once_after_a_short_pause(monkeypatch):
+    replies = iter([_Resp(503), _Resp(200, "fine")])
+    pauses = []
+    monkeypatch.setattr(llm.requests, "post", lambda *a, **k: next(replies))
+    monkeypatch.setattr(llm.time, "sleep", lambda s: pauses.append(s))
+    assert llm._call(_VALUES, "s", "u", max_tokens=10) == ("fine", None)
+    assert pauses == [llm.TRANSIENT_RETRY_SECONDS]
+
+
+def test_a_503_that_persists_gives_up_after_one_retry_with_the_reason(monkeypatch):
+    calls = []
+    monkeypatch.setattr(llm.requests, "post", lambda *a, **k: calls.append(1) or _Resp(503))
+    monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+    text, why = llm._call(_VALUES, "s", "u", max_tokens=10)
+    assert text is None and "HTTP 503" in why and len(calls) == 2
+
+
+def test_a_real_error_is_not_retried(monkeypatch):
+    calls = []
+    monkeypatch.setattr(llm.requests, "post", lambda *a, **k: calls.append(1) or _Resp(401))
+    monkeypatch.setattr(llm.time, "sleep", lambda s: pytest.fail("must not wait"))
+    assert llm._call(_VALUES, "s", "u", max_tokens=10)[0] is None and len(calls) == 1

@@ -74,3 +74,20 @@ def test_no_reply_at_all_is_a_failure_and_unknown_teams_are_skipped_not_failed(d
     assert slip_eval.check(case, None, db_session, TODAY).status == "skip"   # this database has no Manchester City
     plain = next(c for c in CASES if c.text == "10 games")
     assert slip_eval.check(plain, None, db_session, TODAY).status == "fail"
+
+
+def test_a_team_stored_as_arsenal_fc_still_satisfies_an_expectation_of_arsenal(db_session):
+    """Production names are often "Arsenal FC"; the scorer compares the way the assistant matches (normalised)."""
+
+    a = Team(name="Arsenal FC", league=PL, aliases=[])
+    c = Team(name="Chelsea FC", league=PL, aliases=[])
+    db_session.add_all([a, c])
+    db_session.commit()
+    db_session.add(Match(league=PL, season="2025-26", date=utcnow() + dt.timedelta(days=2),
+                         home_team_id=a.id, away_team_id=c.id, status="SCHEDULED"))
+    db_session.commit()
+    case = next(x for x in CASES if x.text.startswith("arsenal and chelsea games"))
+    got = slip_request.sanitise(case.ideal(TODAY), db_session, TODAY)
+    assert got.criteria["teams"] == ["Arsenal FC", "Chelsea FC"]
+    outcome = slip_eval.check(case, got, db_session, TODAY)
+    assert outcome.status == "pass", outcome.problems

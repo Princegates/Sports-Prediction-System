@@ -23,13 +23,12 @@ def _known(case: Case, db: Session, today: dt.date) -> list[str]:
 
     missing: list[str] = []
     leagues = set(slip_request.league_names(db))
-    index, _ = slip_request._team_index(db, today)
-    teams = set(index.values())
+    index, _ = slip_request._team_index(db, today)    # keyed on the normalised name ("Arsenal FC" -> "arsenal")
     for lg in case.expect.get("leagues", []):
         if lg not in leagues:
             missing.append(lg)
     for tm in case.expect.get("teams", []):
-        if tm not in teams:
+        if slip_request._norm_team(tm) not in index:
             missing.append(tm)
     return missing
 
@@ -91,8 +90,9 @@ def check(case: Case, got: slip_request.SlipRequest | None, db: Session, today: 
     for lg in e.get("leagues", []):
         if lg not in c.get("leagues", []):
             problems.append(f"missing league {lg}")
+    got_teams = {slip_request._norm_team(t) for t in c.get("teams", [])}
     for tm in e.get("teams", []):
-        if tm not in c.get("teams", []):
+        if slip_request._norm_team(tm) not in got_teams:
             problems.append(f"missing team {tm}")
     for m in e.get("markets", []):
         if not any(m.lower() in x.lower() for x in c.get("markets", [])):
