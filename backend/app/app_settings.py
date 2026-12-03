@@ -381,6 +381,19 @@ REGISTRY: tuple[SettingSpec, ...] = (
                 choices=("gemini_then_claude", "claude_then_gemini", "gemini_only", "claude_only"),
                 default="gemini_then_claude"),
 
+    SettingSpec("slip_assistant_claude_model", "str", "assistant", "Slip assistant: Claude model",
+                "Which Claude model reads slip requests and explains picks. Leave blank to use the smart-mode "
+                "model above. These are short calls, so even a stronger model costs about a cent or less per "
+                "request: claude-sonnet-5-5 understands unusual messages better than claude-haiku-5-5 (the "
+                "default). Type the name exactly; a wrong name makes the Claude calls fail and the other AI "
+                "(or the built-in sentence) is used instead. Works with just the Anthropic key above -- Smart "
+                "mode does not have to be on.", default=""),
+    SettingSpec("slip_assistant_claude_daily_per_user", "int", "assistant", "Slip assistant: Claude requests per user per day",
+                "How many slip requests and pick explanations Claude may read for one member in 24 hours. "
+                "Separate from the smart-mode limit, so follow-ups don't use up their chat questions. The "
+                "site-wide ceiling above (questions per day, whole site) still counts these too.",
+                default=30, minimum=1, maximum=1000),
+
     # --- Guda Picks ----------------------------------------------------------
     SettingSpec("guda_picks_enabled", "bool", "picks", "Show Guda Picks",
                 "A dashboard section for outcomes a Super Admin has chosen to highlight -- "

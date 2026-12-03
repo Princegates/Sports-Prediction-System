@@ -180,34 +180,85 @@ def test_route_rejects_an_overlong_request(db_session, auth_headers):
     assert client.post("/api/betcodes/assistant", json={"text": "a" * 401}, headers=auth_headers).status_code == 422
 
 
-def test_claude_path_counts_against_smart_mode_and_reads_the_text(db_session, auth_user, monkeypatch):
+def _only_a_key(db):
+    """Claude set up the way an admin who only wants it for slips would: a key, and Guda's smart mode left OFF."""
+    app_settings.set_values(db, {"assistant_agent_api_key": "sk-ant-test"})
+    assert not app_settings.get_value(db, "assistant_agent_enabled")
+
+
+def _fake_claude(monkeypatch, reply='{"max_legs": 7}'):
     from types import SimpleNamespace
     from app.assistant import agent
 
-    _claude(db_session)
     sent = {}
 
     class FakeMessages:
         def create(self, **kw):
             sent.update(kw)
-            return SimpleNamespace(content=[SimpleNamespace(type="text", text='{"max_legs": 7}')])
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text=reply)])
 
     monkeypatch.setattr(agent, "_client", lambda values: SimpleNamespace(messages=FakeMessages()))
+    return sent
+
+
+def test_claude_works_with_just_a_key_without_turning_on_gudas_smart_mode(db_session, auth_user, monkeypatch):
+    _only_a_key(db_session)
+    sent = _fake_claude(monkeypatch)
+    assert slip_request.is_available(db_session)
     out = slip_request.understand(db_session, "seven games", user_id=auth_user.id)
     assert out.criteria == {"max_legs": 7}
     assert sent["messages"] == [{"role": "user", "content": "seven games"}] and "Market names" in sent["system"]
-    assert db_session.query(AssistantUsage).filter_by(user_id=auth_user.id, kind="agent").count() == 1
+    # Counted under its own kind, not Guda's smart-mode counter.
+    assert db_session.query(AssistantUsage).filter_by(user_id=auth_user.id, kind="slip").count() == 1
+    assert db_session.query(AssistantUsage).filter_by(kind="agent").count() == 0
 
 
-def test_claude_is_skipped_once_smart_mode_is_over_its_daily_cap(db_session, auth_user, monkeypatch):
-    from app.assistant import agent
+def test_the_claude_model_is_its_own_setting_then_smart_modes_then_haiku(db_session, auth_user, monkeypatch):
+    _only_a_key(db_session)
+    sent = _fake_claude(monkeypatch)
+    slip_request.understand(db_session, "x", user_id=auth_user.id)
+    assert sent["model"] == "claude-haiku-5-5"
 
-    _claude(db_session)
-    app_settings.set_values(db_session, {"assistant_agent_daily_per_user": 1})
+    app_settings.set_values(db_session, {"assistant_agent_model": "claude-sonnet-5-5"})
+    slip_request.understand(db_session, "x", user_id=auth_user.id)
+    assert sent["model"] == "claude-sonnet-5-5"
+
+    app_settings.set_values(db_session, {"slip_assistant_claude_model": "claude-opus-5-5"})
+    slip_request.understand(db_session, "x", user_id=auth_user.id)
+    assert sent["model"] == "claude-opus-5-5"
+
+
+def test_the_members_own_claude_allowance_is_separate_from_gudas_chat_allowance(db_session, auth_user, monkeypatch):
+    _only_a_key(db_session)
+    _fake_claude(monkeypatch)
+    app_settings.set_values(db_session, {"slip_assistant_claude_daily_per_user": 2, "assistant_agent_daily_per_user": 1})
+    # Guda's smart-mode allowance (1 a day) is already used up -- it must not stop slip requests.
     db_session.add(AssistantUsage(user_id=auth_user.id, kind="agent", created_at=utcnow()))
     db_session.commit()
-    monkeypatch.setattr(agent, "_client", lambda values: pytest.fail("must not be called"))
-    assert slip_request.understand(db_session, "x", user_id=auth_user.id) is None
+    assert slip_request.understand(db_session, "a", user_id=auth_user.id) is not None
+    assert slip_request.understand(db_session, "b", user_id=auth_user.id) is not None
+    # ...but the slip allowance itself (2) now is.
+    assert slip_request.understand(db_session, "c", user_id=auth_user.id) is None
+
+
+def test_the_site_wide_claude_ceiling_counts_slips_and_guda_together(db_session, auth_user, monkeypatch):
+    from app.db.models import User
+
+    _only_a_key(db_session)
+    _fake_claude(monkeypatch)
+    other = User(email="other@example.com", name="O", password_hash="x", role="user", status="active")
+    db_session.add(other)
+    db_session.commit()
+    app_settings.set_values(db_session, {"assistant_agent_daily_total": 2})
+    db_session.add_all([AssistantUsage(user_id=other.id, kind="agent", created_at=utcnow()),
+                        AssistantUsage(user_id=other.id, kind="slip", created_at=utcnow())])
+    db_session.commit()
+    assert slip_request.understand(db_session, "x", user_id=auth_user.id) is None   # 2 of 2 used between them
+
+
+def test_claude_is_not_offered_without_a_key_whatever_smart_mode_says(db_session):
+    app_settings.set_values(db_session, {"assistant_agent_enabled": True})
+    assert slip_request.is_available(db_session) is False
 
 
 # --- why a call failed, and surviving a provider that rejects JSON mode -----------

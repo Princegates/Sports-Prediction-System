@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from types import SimpleNamespace
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app import app_settings
@@ -464,8 +464,13 @@ PROVIDER_ORDERS = {
     "gemini_only": ("gemini",),
     "claude_only": ("claude",),
 }
-CLAUDE_USAGE_KIND = "agent"  # same counter as Guda's smart mode, so the site-wide spend cap covers it
+# Claude calls made for the slip assistant and the pick explainer are counted under their own kind, so they have
+# their own per-user limit and don't use up Guda's smart-mode allowance; the site-wide ceiling
+# (assistant_agent_daily_total) still counts both together, so the day's Claude bill has one cap.
+CLAUDE_USAGE_KIND = "slip"
+SMART_MODE_USAGE_KIND = "agent"
 CLAUDE_MAX_TOKENS = 700
+DEFAULT_CLAUDE_MODEL = "claude-haiku-5-5"
 
 
 def _order(db: Session) -> tuple[str, ...]:
@@ -474,9 +479,35 @@ def _order(db: Session) -> tuple[str, ...]:
 
 
 def _claude_ready(db: Session) -> bool:
+    """Claude is usable once an Anthropic key is saved. Guda's "Smart mode" does NOT have to be on: that switch
+    makes Claude answer every chat question, which is a separate (and much larger) spend."""
+
     from app.assistant import agent
 
-    return agent.is_enabled(db)
+    return agent.anthropic is not None and bool(app_settings.get_value(db, "assistant_agent_api_key"))
+
+
+def _claude_model(db: Session) -> str:
+    return str(
+        app_settings.get_value(db, "slip_assistant_claude_model")
+        or app_settings.get_value(db, "assistant_agent_model")
+        or DEFAULT_CLAUDE_MODEL
+    )
+
+
+def claude_within_limits(db: Session, user_id: int, now: dt.datetime) -> bool:
+    """This member's own daily allowance for Claude-read requests, and the site-wide ceiling shared with Guda's
+    smart mode (so there is one cap on the day's Claude calls). Counted from AssistantUsage over 24 hours."""
+
+    since = now - dt.timedelta(hours=24)
+    count = lambda *where: db.execute(select(func.count(AssistantUsage.id)).where(*where)).scalar_one()  # noqa: E731
+    per_user = int(app_settings.get_value(db, "slip_assistant_claude_daily_per_user") or 0)
+    if count(AssistantUsage.user_id == user_id, AssistantUsage.kind == CLAUDE_USAGE_KIND,
+             AssistantUsage.created_at >= since) >= per_user:
+        return False
+    site_cap = int(app_settings.get_value(db, "assistant_agent_daily_total") or 0)
+    both = (CLAUDE_USAGE_KIND, SMART_MODE_USAGE_KIND)
+    return count(AssistantUsage.kind.in_(both), AssistantUsage.created_at >= since) < site_cap
 
 
 def _ready(db: Session, provider: str) -> bool:
@@ -494,19 +525,20 @@ def has_allowance(db: Session, user_id: int) -> bool:
 def _ask_claude(
     db: Session, system_prompt: str, text: str, user_id: int, now: dt.datetime, errors: list[str] | None = None
 ) -> str | None:
-    """Claude's reading of the request, or ``None``. Honors smart mode's own
-    per-user and site-wide daily caps and counts the call against them."""
+    """Claude's reading of the request, or ``None``. Held to the member's own Claude allowance for these requests
+    and the shared site-wide ceiling, and counted before the call is made."""
 
     from app.assistant import agent
 
-    if not agent.is_enabled(db) or not agent.within_limits(db, user_id, now):
+    if not _claude_ready(db) or not claude_within_limits(db, user_id, now):
         return None
     db.add(AssistantUsage(user_id=user_id, kind=CLAUDE_USAGE_KIND, created_at=now))
     db.commit()
     values = app_settings.all_values(db)
+    model = _claude_model(db)
     try:
         response = agent._client(values).messages.create(
-            model=str(values.get("assistant_agent_model") or "claude-haiku-5-5"),
+            model=model,
             max_tokens=CLAUDE_MAX_TOKENS,
             system=system_prompt,
             messages=[{"role": "user", "content": text}],
@@ -514,7 +546,7 @@ def _ask_claude(
     except Exception as exc:  # noqa: BLE001 -- the assistant must never take the page down
         logger.warning("slip assistant: Claude call failed (%s: %s)", type(exc).__name__, exc)
         if errors is not None:
-            errors.append(f"Claude ({values.get('assistant_agent_model') or 'claude-haiku-5-5'}): {type(exc).__name__}: {str(exc)[:160]}")
+            errors.append(f"Claude ({model}): {type(exc).__name__}: {str(exc)[:160]}")
         return None
     return agent._text_of(response.content) or None
 
