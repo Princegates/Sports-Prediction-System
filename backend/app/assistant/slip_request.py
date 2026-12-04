@@ -172,6 +172,9 @@ def _examples() -> str:
 (current settings are on screen) "make it safer"
 {"intent":"refine","min_probability":0.85,"summary":"Raised the chance floor to 85%"}
 
+"100 games" / "give me 50 matches" (more than a slip can hold: still build it -- the builder caps it at the limit and tells them)
+{"intent":"build","max_legs":30,"summary":"30 games, the most one slip can hold"}
+
 "5 value bets for the weekend" / "best value slip"
 {"intent":"build","max_legs":5,"value":true,"date_from":"<the coming Saturday>","date_to":"<the coming Sunday>","summary":"5 value picks for the weekend"}
 
