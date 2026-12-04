@@ -85,7 +85,7 @@ def _varied(db, n=16):
     """Games whose goal lines, result and BTTS all differ, so many kinds of bet qualify."""
     out = []
     for i in range(n):
-        m = _match(db, i, home=0.35 + 0.035 * i, under45=0.90 + 0.005 * (i % 4))
+        m = _match(db, i, home=0.35 + 0.035 * (i % 16), under45=0.90 + 0.005 * (i % 4))
         p = db.query(Prediction).filter_by(match_id=m.id).one()
         p.over_probabilities = {"0.5": 0.93 + 0.004 * (i % 5), "1.5": 0.70 + 0.03 * (i % 6), "2.5": 0.40 + 0.04 * (i % 7),
                                 "3.5": 0.22 + 0.02 * (i % 5), "4.5": 0.07 + 0.01 * (i % 4)}
@@ -93,6 +93,22 @@ def _varied(db, n=16):
         out.append(m)
     db.commit()
     return out
+
+
+def _quote_everything(db, matches):
+    """Every selection of the kinds of bet that carry prices is quoted, at short prices: 1.1 to 1.5."""
+    from app.assistant import slip_request
+    from app.db.models import MatchOdds
+
+    wanted = ("Match Result", "Double Chance", "Draw No Bet", "Both Teams To Score", "Total Goals 1.5", "Total Goals 2.5",
+              "Total Goals 3.5", "Total Goals 4.5")
+    catalog = slip_request.selections_by_market()
+    for m in matches:
+        for market in wanted:
+            for selection in catalog[market]:
+                price = round(1.1 + ((len(market) + len(selection)) % 5) * 0.1, 2)
+                db.add(MatchOdds(match_id=m.id, bookmaker="Bet9ja", market=market, selection=selection, decimal_odds=price))
+    db.commit()
 
 
 def test_bet_groups_make_every_goal_line_one_kind_of_bet():
@@ -147,9 +163,8 @@ def test_a_price_slip_repeats_a_kind_of_bet_only_when_the_target_needs_it(db_ses
     assert any("used up to" in w for w in pick.warnings)  # and it says a kind had to repeat
 
 
-def test_a_high_chance_floor_is_lowered_for_variety_before_a_kind_of_bet_repeats(db_session):
-    """"Safe" (85%+) leaves only goal lines. The floor drops so other kinds come in, and the slip says so."""
-    from app.betcode.selection import _bet_group
+def test_the_chance_floor_is_never_lowered_to_find_variety(db_session):
+    """"Safe" (85%+) stays safe: every game is at least that likely, even when that leaves few kinds of bet."""
     from app.db.models import MatchOdds
 
     for m in _varied(db_session):
@@ -158,9 +173,64 @@ def test_a_high_chance_floor_is_lowered_for_variety_before_a_kind_of_bet_repeats
                                          ("Double Chance", "1X", 1.3)):
             db_session.add(MatchOdds(match_id=m.id, bookmaker="Bet9ja", market=market, selection=selection, decimal_odds=price))
     db_session.commit()
-    pick = select_legs_near_odds(db_session, target_odds=12, min_probability=0.85, whole_catalog=True)
+    pick = select_legs_near_odds(db_session, target_odds=1.8, min_probability=0.85, whole_catalog=True)
+    assert pick.legs and all(leg.model_probability >= 0.85 for leg in pick.legs)
+    # And when the price can't be reached at that floor, it says so instead of loosening it.
+    hard = select_legs_near_odds(db_session, target_odds=200, min_probability=0.85, whole_catalog=True)
+    assert all(leg.model_probability >= 0.85 for leg in hard.legs)
+    assert hard.combined_odds < 200 * 0.92 and any("short of 200" in w for w in hard.warnings)
+
+
+def test_a_count_with_a_price_gives_exactly_that_many_games_in_a_mix_of_kinds(db_session):
+    """"12 safe games aimed at 15 odds": that many games, none below the floor, and not one market piled up."""
+    from app.betcode.selection import _bet_group
+
+    _quote_everything(db_session, _varied(db_session, n=40))
+    pick = select_legs_near_odds(db_session, target_odds=15, max_legs=12, min_probability=0.7, whole_catalog=True)
     kinds = [_bet_group(leg.market) for leg in pick.legs]
-    assert 12 * 0.92 <= pick.combined_odds <= 12 * 1.15
-    assert len(set(kinds)) > 1                               # not goal lines alone
-    assert max(kinds.count(k) for k in set(kinds)) <= 3      # and no kind piled up
-    assert any("games down to" in w for w in pick.warnings)  # the lowered floor is stated
+    assert len(pick.legs) == 12 and all(leg.model_probability >= 0.7 for leg in pick.legs)
+    assert 15 * 0.92 <= pick.combined_odds <= 15 * 1.15
+    assert len({leg.match_id for leg in pick.legs}) == 12
+    assert len(set(kinds)) >= 3 and max(kinds.count(k) for k in set(kinds)) <= 6  # never more than half on one kind
+
+
+def test_two_kinds_of_bet_never_become_one_market_even_if_the_price_is_missed(db_session):
+    """Only goal lines and one other kind are priced: no more than half the slip is goals, and a miss is said."""
+    from app.assistant import slip_request
+    from app.betcode.selection import _bet_group
+    from app.db.models import MatchOdds
+
+    for m in _varied(db_session, n=40):
+        quotes = [("Total Goals 4.5", "Under 4.5", 1.1), ("Total Goals 1.5", "Over 1.5", 1.25), ("Total Goals 3.5", "Under 3.5", 1.2)]
+        quotes += [("Double Chance", sel, 1.15 + 0.05 * k) for k, sel in enumerate(slip_request.selections_by_market()["Double Chance"])]
+        for market, selection, price in quotes:
+            db_session.add(MatchOdds(match_id=m.id, bookmaker="B", market=market, selection=selection, decimal_odds=price))
+    db_session.commit()
+    pick = select_legs_near_odds(db_session, target_odds=15, max_legs=12, min_probability=0.7, whole_catalog=True)
+    kinds = [_bet_group(leg.market) for leg in pick.legs]
+    assert max(kinds.count(k) for k in set(kinds)) <= 6 and len(set(kinds)) >= 2
+
+
+def test_the_more_games_the_safer_each_one_must_be(db_session):
+    """A long slip asks more of each game (risk multiplies): 12 games at a 60% floor come out at 86% or better when
+    enough kinds of bet are that safe, while a short slip may use the weaker games."""
+    from app.betcode.selection import SAFER_FLOOR_BASE, SAFER_FLOOR_MAX, SAFER_FLOOR_PER_GAME
+
+    assert round(min(SAFER_FLOOR_MAX, SAFER_FLOOR_BASE + SAFER_FLOOR_PER_GAME * 6), 2) == 0.74
+    assert round(min(SAFER_FLOOR_MAX, SAFER_FLOOR_BASE + SAFER_FLOOR_PER_GAME * 12), 2) == 0.86
+    assert round(min(SAFER_FLOOR_MAX, SAFER_FLOOR_BASE + SAFER_FLOOR_PER_GAME * 30), 2) == 0.90
+
+    matches = []
+    for i in range(40):
+        strong = i % 2 == 0
+        m = _match(db_session, i, home=0.93 if strong else 0.42, under45=0.96 if strong else 0.88)
+        p = db_session.query(Prediction).filter_by(match_id=m.id).one()
+        p.over_probabilities = {"0.5": 0.97, "1.5": 0.9 if strong else 0.65, "2.5": 0.6, "3.5": 0.3, "4.5": 0.04 if strong else 0.12}
+        p.btts_no = 0.88 if strong else 0.45
+        p.btts_yes = 1 - p.btts_no
+        matches.append(m)
+    db_session.commit()
+    _quote_everything(db_session, matches)
+    long_slip = select_legs_near_odds(db_session, target_odds=20, max_legs=12, min_probability=0.6, whole_catalog=True)
+    assert len(long_slip.legs) == 12
+    assert min(l.model_probability for l in long_slip.legs) >= 0.86

@@ -54,7 +54,7 @@ def _near(db, target, **kw):
 
 @pytest.mark.parametrize("target", [5, 10, 20, 50])
 def test_the_slip_lands_near_the_price_asked_for_from_real_prices(db_session, priced, target):
-    pick = _near(db_session, target, max_legs=16)
+    pick = _near(db_session, target)
     assert pick.legs and not pick.warnings
     product = 1.0
     for leg in pick.legs:
@@ -74,9 +74,13 @@ def test_with_only_a_price_asked_for_the_slip_is_planned_around_a_sensible_numbe
     assert len(pick.legs) <= typical_leg_count(50)  # not a string of 20 short prices
 
 
-def test_a_count_the_member_gives_is_the_limit(db_session, priced):
+def test_a_count_the_member_gives_means_that_many_games_not_a_ceiling(db_session, priced):
+    # 5 games can't reach 50 at these prices (best five multiply to about 14): said, not stretched to more games.
     capped = _near(db_session, 50, max_legs=5)
-    assert len(capped.legs) <= 5 and capped.warnings and "short of 50" in capped.warnings[0]
+    assert len(capped.legs) == 5 and capped.warnings and "short of 50" in capped.warnings[0]
+    # 12 games can: exactly 12, in the band.
+    twelve = _near(db_session, 50, max_legs=12)
+    assert len(twelve.legs) == 12 and 50 * 0.92 <= twelve.combined_odds <= 50 * 1.15 and not twelve.warnings
 
 
 def test_up_to_thirty_games_are_used_only_when_the_planned_number_cannot_reach_the_price(db_session):
