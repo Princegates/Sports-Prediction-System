@@ -65,12 +65,28 @@ def test_the_slip_lands_near_the_price_asked_for_from_real_prices(db_session, pr
     assert len({leg.match_id for leg in pick.legs}) == len(pick.legs)  # one game each
 
 
-def test_with_only_a_price_asked_for_the_slip_may_use_as_many_games_as_it_takes(db_session, priced):
-    # 50 odds needs 14+ of these short prices; there is no 12-game limit unless the member sets one.
+def test_with_only_a_price_asked_for_the_slip_is_planned_around_a_sensible_number_of_games(db_session, priced):
+    from app.betcode.selection import typical_leg_count
+
+    assert typical_leg_count(20) == 9 and typical_leg_count(50) == 11 and typical_leg_count(100) == 13
     pick = _near(db_session, 50)
-    assert len(pick.legs) > 12 and 50 * 0.92 <= pick.combined_odds <= 50 * 1.15 and not pick.warnings
+    assert 50 * 0.92 <= pick.combined_odds <= 50 * 1.15 and not pick.warnings
+    assert len(pick.legs) <= typical_leg_count(50)  # not a string of 20 short prices
+
+
+def test_a_count_the_member_gives_is_the_limit(db_session, priced):
     capped = _near(db_session, 50, max_legs=5)
     assert len(capped.legs) <= 5 and capped.warnings and "short of 50" in capped.warnings[0]
+
+
+def test_up_to_thirty_games_are_used_only_when_the_planned_number_cannot_reach_the_price(db_session):
+    from app.betcode.selection import typical_leg_count
+
+    for i in range(16):
+        _match(db_session, i, home=0.9 - 0.01 * i, price=1.1)  # every price is short
+    pick = _near(db_session, 3.0)  # planned around 3 games (1.33 odds) -- not enough at 1.1 a game
+    assert typical_leg_count(3.0) == 3 and len(pick.legs) > 3
+    assert 3.0 * 0.92 <= pick.combined_odds <= 3.0 * 1.15
 
 
 def test_when_the_likeliest_games_cannot_reach_the_price_it_trades_them_for_longer_ones(db_session):

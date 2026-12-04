@@ -142,5 +142,25 @@ def test_a_price_slip_repeats_a_kind_of_bet_only_when_the_target_needs_it(db_ses
     db_session.commit()
     # Three kinds of bet are priced; 30 odds can't be reached with one leg of each, so kinds repeat -- and it gets there.
     pick = select_legs_near_odds(db_session, target_odds=30, min_probability=0.5, whole_catalog=True)
-    assert 30 * 0.92 <= pick.combined_odds <= 30 * 1.15 and not pick.warnings
+    assert 30 * 0.92 <= pick.combined_odds <= 30 * 1.15
     assert len({_bet_group(l.market) for l in pick.legs}) == 3 and len(pick.legs) > 3
+    assert any("used up to" in w for w in pick.warnings)  # and it says a kind had to repeat
+
+
+def test_a_high_chance_floor_is_lowered_for_variety_before_a_kind_of_bet_repeats(db_session):
+    """"Safe" (85%+) leaves only goal lines. The floor drops so other kinds come in, and the slip says so."""
+    from app.betcode.selection import _bet_group
+    from app.db.models import MatchOdds
+
+    for m in _varied(db_session):
+        for market, selection, price in (("Total Goals 4.5", "Under 4.5", 1.1), ("Total Goals 1.5", "Over 1.5", 1.25),
+                                         ("Match Result", "Home Win", 1.7), ("Both Teams To Score", "No", 1.8),
+                                         ("Double Chance", "1X", 1.3)):
+            db_session.add(MatchOdds(match_id=m.id, bookmaker="Bet9ja", market=market, selection=selection, decimal_odds=price))
+    db_session.commit()
+    pick = select_legs_near_odds(db_session, target_odds=12, min_probability=0.85, whole_catalog=True)
+    kinds = [_bet_group(leg.market) for leg in pick.legs]
+    assert 12 * 0.92 <= pick.combined_odds <= 12 * 1.15
+    assert len(set(kinds)) > 1                               # not goal lines alone
+    assert max(kinds.count(k) for k in set(kinds)) <= 3      # and no kind piled up
+    assert any("games down to" in w for w in pick.warnings)  # the lowered floor is stated
