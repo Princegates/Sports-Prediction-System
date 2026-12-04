@@ -46,7 +46,46 @@ def is_priced(settings: dict) -> bool:
     return bool(settings.get("target_odds") or settings.get("prefer_value"))
 
 
+FLOOR_OFFERS = (0.80, 0.75, 0.70, 0.65, 0.60, 0.55, 0.50)
+LONGEST_WINDOW = 14
+
+
 def build(db: Session, settings: dict, *, user_salt: int | None = None) -> ConfidencePick:
+    """The slip for these settings. An ordinary slip that comes out shorter than asked also carries
+    ``alternatives``: what would reach the count -- a longer window when no dates were set, or the highest lower
+    chance floor that has enough games -- for the member to choose (nothing is loosened for them)."""
+
+    pick = _build(db, settings, user_salt=user_salt)
+    wanted = settings.get("max_legs") or DEFAULT_LEGS
+    if not is_priced(settings) and len(pick.legs) < wanted:
+        pick.alternatives = _reach_the_count(db, settings, wanted, len(pick.legs), user_salt)
+    return pick
+
+
+def _reach_the_count(db: Session, settings: dict, wanted: int, have: int, user_salt: int | None) -> list[dict]:
+    out: list[dict] = []
+    if not settings.get("date_from") and (settings.get("days_ahead") or 7) < LONGEST_WINDOW:
+        longer = len(_build(db, {**settings, "days_ahead": LONGEST_WINDOW}, user_salt=user_salt).legs)
+        if longer > have:
+            out.append({"label": f"Look {LONGEST_WINDOW} days ahead ({longer} games)",
+                        "changes": {"days_ahead": LONGEST_WINDOW}})
+    floor = settings.get("min_probability")
+    floor = DEFAULT_FLOOR if floor is None else floor
+    best = None
+    for lower in FLOOR_OFFERS:
+        if lower >= floor - 1e-9:
+            continue
+        got = len(_build(db, {**settings, "min_probability": lower}, user_salt=user_salt).legs)
+        if got > have:
+            best = (lower, got)
+            if got >= wanted:
+                break
+    if best is not None:
+        out.append({"label": f"Allow {best[0]:.0%}+ games ({best[1]} games)", "changes": {"min_probability": best[0]}})
+    return out
+
+
+def _build(db: Session, settings: dict, *, user_salt: int | None = None) -> ConfidencePick:
     markets = tuple(settings.get("markets") or ())
     floor = settings.get("min_probability")
     legs = settings.get("max_legs")

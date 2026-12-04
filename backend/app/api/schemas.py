@@ -1330,6 +1330,20 @@ class PicksBookingOut(BaseModel):
     warnings: list[str]
 
 
+class SlipAlternativeChangesOut(BaseModel):
+    target_odds: float | None = None
+    max_legs: int | None = None
+    min_probability: float | None = None
+    days_ahead: int | None = None
+
+
+class SlipAlternativeOut(BaseModel):
+    """What can be had instead when a price slip can't meet every setting -- a one-tap choice for the member."""
+
+    label: str
+    changes: SlipAlternativeChangesOut
+
+
 class SuggestedPicksOut(BaseModel):
     """Shared response shape for /suggest (criteria in, legs the engine
     picked) and /resolve (explicit picks in, the same picks resolved
@@ -1340,6 +1354,8 @@ class SuggestedPicksOut(BaseModel):
     combined_probability: float
     candidates_considered: int
     warnings: list[str]
+    # When the slip couldn't meet every setting: reachable alternatives, best first (a one-tap choice).
+    alternatives: list[SlipAlternativeOut] = []
 
 
 class PricedLegOut(PickedLegOut):
@@ -1352,27 +1368,12 @@ class PricedLegOut(PickedLegOut):
     priced_at: dt.datetime | None = None
 
 
-class SlipAlternativeChangesOut(BaseModel):
-    target_odds: float | None = None
-    max_legs: int | None = None
-    min_probability: float | None = None
-
-
-class SlipAlternativeOut(BaseModel):
-    """What can be had instead when a price slip can't meet every setting -- a one-tap choice for the member."""
-
-    label: str
-    changes: SlipAlternativeChangesOut
-
-
 class PricedSuggestedPicksOut(SuggestedPicksOut):
     """POST /suggest with ``target_odds`` answers with this: the same preview, plus each leg's stored price and
     the legs' prices multiplied together. An ordinary /suggest answer has no price fields at all."""
 
     legs: list[PricedLegOut]  # type: ignore[assignment]
     combined_odds: float
-    # Only when the slip couldn't meet every setting: reachable alternatives, best first.
-    alternatives: list[SlipAlternativeOut] = []
 
 
 class MyBookingSlipOut(BaseModel):

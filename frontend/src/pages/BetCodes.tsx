@@ -534,15 +534,33 @@ export function BetCodes() {
   // One of the choices offered when count, floor and price didn't all fit: rerun with exactly that.
   function applyAlternative(alt: SlipAlternative) {
     const odds = alt.changes.target_odds ?? targetOdds;
-    const legs = alt.changes.max_legs ?? pricedLegs;
     const floor = alt.changes.min_probability ?? minProbability;
+    const days = alt.changes.days_ahead ?? null;
+    // A price or value slip keeps its own count (null = the price decides); an ordinary slip keeps the form's.
+    const priced = odds != null || preferValue;
+    const legs = priced ? (alt.changes.max_legs ?? pricedLegs) : (alt.changes.max_legs ?? maxLegs);
     setTargetOdds(odds);
-    setPricedLegs(legs);
+    if (priced) setPricedLegs(legs);
+    else setMaxLegs(legs ?? maxLegs);
     setMinProbability(floor);
+    if (days != null) {
+      // A longer window replaces a single-day pick or an assistant span.
+      setDaysAhead(days);
+      setSelectedDate(null);
+      setAssistantRange(null);
+    }
     setFromExternalPicks(false);
     setLastRunWasRandom(false);
     return runPreview(
-      () => suggestPicks(criteria({ target_odds: odds ?? undefined, max_legs: legs ?? undefined, min_probability: floor })),
+      () =>
+        suggestPicks(
+          criteria({
+            target_odds: odds ?? undefined,
+            max_legs: legs ?? undefined,
+            min_probability: floor,
+            ...(days != null ? { days_ahead: days, date_from: null, date_to: null } : {}),
+          }),
+        ),
       true,
       "preset",
     );

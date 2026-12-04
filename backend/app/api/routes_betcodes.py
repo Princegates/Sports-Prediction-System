@@ -183,6 +183,7 @@ def suggest(
         combined_probability=pick.combined_probability,
         candidates_considered=pick.candidates_considered,
         warnings=pick.warnings,
+        alternatives=[SlipAlternativeOut(**a) for a in pick.alternatives],
     )
 
 

@@ -122,13 +122,23 @@ def test_bet_groups_make_every_goal_line_one_kind_of_bet():
 
 
 def test_a_slip_with_no_market_chosen_uses_a_different_kind_of_bet_on_each_game(db_session):
-    _varied(db_session)
-    pick = select_legs_by_confidence(db_session, min_probability=0.5, max_legs=8, whole_catalog=True)
+    """Every game a different kind of bet while the kinds last; then kinds repeat evenly, so a long slip still
+    gets the number of games asked for ("30 games" mustn't stop at the number of kinds)."""
+    import math
+    from collections import Counter
     from app.betcode.selection import _bet_group
 
-    kinds = [_bet_group(leg.market) for leg in pick.legs]
-    assert len(pick.legs) >= 3 and len(set(kinds)) == len(kinds)
-    assert kinds.count("Goals over/under") <= 1
+    _varied(db_session)
+    short = select_legs_by_confidence(db_session, min_probability=0.5, max_legs=3, whole_catalog=True)
+    kinds3 = [_bet_group(leg.market) for leg in short.legs]
+    assert len(short.legs) == 3 and len(set(kinds3)) == 3            # enough kinds: all different
+
+    full = select_legs_by_confidence(db_session, min_probability=0.5, max_legs=12, whole_catalog=True)
+    counts = Counter(_bet_group(leg.market) for leg in full.legs)
+    assert len(full.legs) == 12                                         # the count asked for, not the kinds
+    assert len({leg.match_id for leg in full.legs}) == 12
+    assert max(counts.values()) <= math.ceil(12 / len(counts))          # repeats spread evenly
+    assert any("used again" in w for w in full.warnings)
 
 
 def test_a_price_slip_with_no_market_chosen_is_varied_too(db_session):

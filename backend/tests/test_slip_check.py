@@ -46,9 +46,12 @@ def test_a_price_slip_is_checked_against_its_band_and_only_a_stated_miss_passes(
     assert check_slip({"target_odds": 20}, _pick(legs, warnings=["short of 20"], odds=3.375)) == []
 
 
-def test_an_ordinary_slip_must_use_a_different_kind_of_bet_on_each_game():
-    legs = [_leg(1, "Total Goals 1.5", "Over 1.5"), _leg(2, "Total Goals 4.5", "Under 4.5"), _leg(3)]
-    assert any("used 2 times" in p for p in check_slip({}, _pick(legs)))
+def test_an_ordinary_slip_spreads_any_repeated_kind_of_bet_evenly():
+    legs = [_leg(1, "Total Goals 1.5", "Over 1.5"), _leg(2, "Total Goals 4.5", "Under 4.5"),
+            _leg(3, "Total Goals 2.5", "Over 2.5"), _leg(4)]
+    assert any("uneven repeats" in p for p in check_slip({}, _pick(legs)))       # goals 3 times, result once
+    even = [_leg(1, "Total Goals 1.5", "Over 1.5"), _leg(2, "Total Goals 4.5", "Under 4.5"), _leg(3), _leg(4)]
+    assert check_slip({}, _pick(even)) == []                                      # two of each: fine
 
 
 def test_an_empty_slip_is_not_judged_here():
@@ -66,3 +69,23 @@ def test_slips_built_through_the_shared_builder_keep_to_their_settings(db_sessio
         pick = slip_builder.build(db_session, {**settings, "leagues": ["English Premier League"]})
         assert pick.legs, settings
         assert check_slip({**settings, "leagues": ["English Premier League"]}, pick) == [], settings
+
+
+def test_a_short_ordinary_slip_offers_what_would_reach_the_count(db_session, auth_headers):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    _varied(db_session, n=40)
+    settings = {"max_legs": 20, "min_probability": 0.9, "leagues": ["English Premier League"]}
+    short = slip_builder.build(db_session, settings)
+    assert len(short.legs) < 20 and short.alternatives
+    floor_offer = next(a for a in short.alternatives if "min_probability" in a["changes"])
+    lowered = slip_builder.build(db_session, {**settings, **floor_offer["changes"]})
+    assert len(lowered.legs) > len(short.legs)          # the offer really gives more games
+    assert f"({len(lowered.legs)} games)" in floor_offer["label"]
+    assert floor_offer["changes"]["min_probability"] < 0.9
+    # Through the API too, on an ordinary (unpriced) slip.
+    out = TestClient(app).post("/api/betcodes/suggest", json=settings, headers=auth_headers).json()
+    assert out["alternatives"] and "combined_odds" not in out
+    # A slip that already has the count offers nothing.
+    assert slip_builder.build(db_session, {**settings, "max_legs": 2, "min_probability": 0.5}).alternatives == []

@@ -1217,15 +1217,28 @@ def select_legs_by_confidence(
     chosen: list[Leg] = []
     used_matches: set[int] = set()
     per_market: Counter[str] = Counter()
-    for leg in options:
-        if len(chosen) >= max_legs:
+    # A different kind of bet on every game first; when the kinds run out before the games do, each kind may be
+    # used once more (then once more again), so a long slip still reaches the number of games asked for while
+    # staying as varied as the games allow.
+    # (Only for a member's slip with no bet type chosen; other callers -- the scheduled AI Picks slips, a slip of
+    # chosen markets -- keep their own caps, which already say why a slip is short.)
+    first_cap = cap
+    while len(chosen) < max_legs and cap <= max_legs:
+        added = 0
+        for leg in options:
+            if len(chosen) >= max_legs:
+                break
+            family = _bet_group(leg.market) if distinct else _market_family(leg.market)
+            if leg.match_id in used_matches or per_market[family] >= cap:
+                continue
+            chosen.append(leg)
+            used_matches.add(leg.match_id)
+            per_market[family] += 1
+            added += 1
+        if not distinct or len(chosen) >= max_legs or len(used_matches) >= len(pool):
             break
-        family = _bet_group(leg.market) if distinct else _market_family(leg.market)
-        if leg.match_id in used_matches or per_market[family] >= cap:
-            continue
-        chosen.append(leg)
-        used_matches.add(leg.match_id)
-        per_market[family] += 1
+        cap += 1
+    repeated = cap > first_cap and bool(chosen)
 
     combined_probability = 1.0
     for leg in chosen:
@@ -1237,6 +1250,16 @@ def select_legs_by_confidence(
             f"No scheduled match {_window_description(days_ahead, date_from, date_to)} clears "
             f"{min_probability:.0%} model probability in these markets. Widen the window, lower the "
             "accuracy floor, or pick a different market."
+        )
+    if candidates and len(chosen) < max_legs:
+        warnings.append(
+            f"Only {len(chosen)} game{'s' if len(chosen) != 1 else ''} {_window_description(days_ahead, date_from, date_to)} "
+            f"clear {min_probability:.0%} in these settings -- fewer than the {max_legs} asked for."
+        )
+    if repeated and distinct:
+        warnings.append(
+            f"There are fewer kinds of bet than games here, so after each kind is used once some are used again "
+            f"(at most {max(per_market.values())} times)."
         )
     elif len(candidates) > len(chosen):
         if len(chosen) < max_legs:

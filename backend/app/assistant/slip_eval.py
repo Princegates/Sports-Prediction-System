@@ -183,6 +183,7 @@ def check_slip(settings: dict, pick) -> list[str]:
             top = max(kinds.count(k) for k in set(kinds))
             if priced and top > max(1, math.ceil(len(legs) * MAX_KIND_SHARE)):
                 problems.append(f"one kind of bet is {top} of {len(legs)} games")
-            if not priced and settings.get("style") != "accumulator" and top > 1:
-                problems.append(f"one kind of bet is used {top} times (each game should differ)")
+            # Each game a different kind while kinds last; after that, repeats must be spread evenly.
+            if not priced and settings.get("style") != "accumulator" and top > math.ceil(len(legs) / len(set(kinds))):
+                problems.append(f"one kind of bet is used {top} times while others are used less (uneven repeats)")
     return problems

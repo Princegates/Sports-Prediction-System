@@ -921,7 +921,13 @@ export interface SlipAssistantReport {
 /** A one-tap choice offered when count, chance floor and price don't all fit. */
 export interface SlipAlternative {
   label: string;
-  changes: { target_odds?: number | null; max_legs?: number | null; min_probability?: number | null };
+  changes: {
+    target_odds?: number | null;
+    max_legs?: number | null;
+    min_probability?: number | null;
+    /** Look this many days ahead instead (offered when no dates were set). */
+    days_ahead?: number | null;
+  };
 }
 
 /** A betting site a slip can be turned into a booking code for. */
