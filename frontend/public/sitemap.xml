@@ -284,36 +284,6 @@
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://soccaintel.com/predict/27792-alashkert-vs-fc-urartu</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/27793-ararat-armenia-vs-fc-noah</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/27794-ararat-armenia-vs-pyunik-yerevan</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/27795-shirak-vs-van</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/27796-bkma-vs-gandzasar</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/27797-syunik-vs-sardarapat</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://soccaintel.com/predict/16747-galatasaray-vs-rizespor</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -484,12 +454,12 @@
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://soccaintel.com/predict/61562-jezero-vs-otrant-olympic</loc>
+    <loc>https://soccaintel.com/predict/61563-mladost-dg-vs-bokelj</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://soccaintel.com/predict/61563-mladost-dg-vs-bokelj</loc>
+    <loc>https://soccaintel.com/predict/61562-jezero-vs-otrant-olympic</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
