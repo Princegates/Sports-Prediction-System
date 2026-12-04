@@ -7672,7 +7672,7 @@ table.admin-table {
 /* Floating layers: frosted but more opaque, with a stronger blur. */
 :root[data-style="glass"] :is(
   .market-picker-panel, .command-modal, .chat-dock, .tour-card, .public-mobile-menu, .goal-celebration-card,
-  .cookie-banner, .account-menu, .account-menu-panel, .user-menu, .action-menu-panel
+  .cookie-banner, .account-menu-panel, .user-menu, .action-menu-panel
 ) {
   background: var(--glass-pop-bg);
   border: 1px solid var(--border-strong);

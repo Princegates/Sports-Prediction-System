@@ -493,10 +493,20 @@ body {
   justify-content: center;
   width: 32px;
   height: 32px;
+  padding: 0;
+  // Without these the browser's own button frame shows around the circle (a white square on iPhone Safari).
+  -webkit-appearance: none;
+  appearance: none;
+  border: none;
   border-radius: 50%;
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
   color: var(--accent-on-accent);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
+
+.topbar-avatar:focus { outline: none; }
+.topbar-avatar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .topbar-menu-btn {
   display: none;
