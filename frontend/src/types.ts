@@ -991,6 +991,10 @@ export interface MyBookingSlip {
   result: "pending" | "won" | "lost" | "unresolved";
   created_at: string;
   settled_at: string | null;
+  /** What "Generate again" builds from: the settings the slip was made with (settings_saved), or ones read off
+   * the slip for a code from before those were kept. Null when there is nothing to build from. */
+  settings?: SuggestCriteria | null;
+  settings_saved?: boolean;
 }
 
 /** An explicit (match, market, selection) to price -- no search, just "what

@@ -1303,6 +1303,9 @@ class PicksBookingIn(BaseModel):
     # doesn't use up the member's daily booking codes -- but only when these picks really are that pick's legs
     # (checked server-side; anything else is an ordinary, counted booking).
     admin_pick_id: int | None = None
+    # The settings that built this slip on AI Generation, kept with the code so "Generate again" in the history
+    # can build a fresh slip the same way. Optional: a hand-picked slip (Markets, a saved selection) has none.
+    settings: "SuggestCriteriaIn | None" = None
 
 
 class PickedLegOut(BaseModel):
@@ -1388,6 +1391,11 @@ class MyBookingSlipOut(BaseModel):
     result: str  # pending | won | lost | unresolved
     created_at: dt.datetime
     settled_at: dt.datetime | None
+    # What "Generate again" builds from: the settings the slip was made with, or -- for a code from before those
+    # were kept, or a hand-picked one -- settings read off the slip itself (its number of games, leagues, lowest
+    # chance and, when it was priced, its total). ``settings_saved`` says which.
+    settings: dict | None = None
+    settings_saved: bool = False
 
 
 class TrackRecordEntryOut(BaseModel):

@@ -326,6 +326,13 @@ export function BetCodes() {
 
   const [preview, setPreview] = useState<SuggestedPicks | null>(null);
   const resultsCardRef = useRef<HTMLDivElement | null>(null);
+  // The settings that built the slip on screen, sent with its booking code so "Generate again" in the codes
+  // history can build a fresh slip the same way. Null for a hand-picked or random slip.
+  const lastSettings = useRef<SuggestCriteria | null>(null);
+  function suggest(c: SuggestCriteria) {
+    lastSettings.current = c;
+    return suggestPicks(c);
+  }
   const [previewError, setPreviewError] = useState<string | null>(null);
   // Which control started the run that failed, so the error shows right
   // under it instead of below the whole form, off the screen on a phone.
@@ -490,6 +497,7 @@ export function BetCodes() {
     const picks = (location.state as { picks?: BetCodePick[] } | null)?.picks ?? pending;
     if (!picks || picks.length === 0) return;
     setFromExternalPicks(true);
+    lastSettings.current = null;
     runPreview(() => resolvePicks(picks), true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.state]);
@@ -502,6 +510,7 @@ export function BetCodes() {
     setActiveRisk(null);
     setLastRunWasRandom(false);
     setFromExternalPicks(true);
+    lastSettings.current = null;
     await runPreview(() => resolvePicks(picks), true);
   }
 
@@ -515,7 +524,7 @@ export function BetCodes() {
     if (fresh) clearPriced(); // a Refresh keeps the price asked for; a new Generate starts from the form
     return runPreview(
       () =>
-        suggestPicks(
+        suggest(
           criteria({
             exclude_legs: exclude,
             ...(fresh ? { target_odds: undefined, prefer_value: undefined, max_legs: maxLegs } : {}),
@@ -553,7 +562,7 @@ export function BetCodes() {
     setLastRunWasRandom(false);
     return runPreview(
       () =>
-        suggestPicks(
+        suggest(
           criteria({
             target_odds: odds ?? undefined,
             max_legs: legs ?? undefined,
@@ -589,7 +598,7 @@ export function BetCodes() {
     setLastRunWasRandom(false);
     return runPreview(
       () =>
-        suggestPicks(
+        suggest(
           criteria({
             target_odds: undefined,
             prefer_value: undefined,
@@ -650,7 +659,7 @@ export function BetCodes() {
     setLastRunWasRandom(false);
     return runPreview(
       () =>
-        suggestPicks({
+        suggest({
           max_legs: priced && c.max_legs == null ? undefined : legs, target_odds: odds,
           prefer_value: value || undefined,
           min_probability: floor, markets: c.markets, leagues, teams: c.teams, avoid: toAvoid,
@@ -691,12 +700,56 @@ export function BetCodes() {
               : `Only ${found.legs.length} more game${found.legs.length === 1 ? "" : "s"} fit these settings.`,
           );
         }
+        // "Generate again" for this slip builds one of its full length with the same settings.
+        lastSettings.current = criteria({ max_legs: legs.length, target_odds: undefined, prefer_value: undefined });
         return {
           legs, warnings, candidates_considered: found.candidates_considered,
           combined_probability: legs.reduce((acc, l) => acc * l.model_probability, 1),
         };
       },
       false,
+      "preset",
+    );
+  }
+
+  // "Generate again" from the codes history: the code's settings go into the form, and a fresh slip is built
+  // from today's games the same way. Its dates don't carry over -- the coming days instead.
+  function generateAgain(settings: SuggestCriteria) {
+    const odds = settings.target_odds ?? null;
+    const value = Boolean(settings.prefer_value);
+    const priced = odds != null || value;
+    const accumulator = settings.style === "accumulator";
+    const floor = settings.min_probability ?? 0.65;
+    const days = settings.days_ahead ?? 7;
+    setMaxLegs(settings.max_legs ?? DEFAULT_MAX_LEGS);
+    setMinProbability(floor);
+    setMarkets(settings.markets ?? []);
+    setFeatureAllMarkets(Boolean(settings.feature_all_markets));
+    setSelectedLeagues(settings.leagues ?? []);
+    setTeams(settings.teams ?? []);
+    setAvoid(settings.avoid ?? []);
+    setSelectedDate(null);
+    setDaysAhead(days);
+    setAssistantRange(null);
+    setTargetOdds(odds);
+    setPreferValue(value);
+    setPricedLegs(priced ? (settings.max_legs ?? null) : null);
+    setActiveRisk(accumulator && !priced ? "mixed" : null);
+    setFromExternalPicks(false);
+    setLastRunWasRandom(false);
+    return runPreview(
+      () =>
+        suggest({
+          ...settings,
+          markets: settings.markets ?? [],
+          days_ahead: days,
+          date_from: null,
+          date_to: null,
+          exclude_match_ids: [],
+          exclude_legs: [],
+          max_legs: priced && settings.max_legs == null ? undefined : (settings.max_legs ?? DEFAULT_MAX_LEGS),
+        }),
+      true,
       "preset",
     );
   }
@@ -725,6 +778,7 @@ export function BetCodes() {
   function runRandomSlip(exclude: ExcludedLeg[] = []) {
     setActiveRisk(null);
     clearPriced();
+    lastSettings.current = null;
     setFromExternalPicks(false);
     setLastRunWasRandom(true);
     return runPreview(
@@ -1517,6 +1571,7 @@ export function BetCodes() {
                 bookPicks(
                   editedLegs.map((l) => ({ match_id: l.match_id, market: l.market, selection: l.selection })),
                   sites,
+                  lastSettings.current ? { settings: lastSettings.current } : {},
                 )
               }
             />
@@ -1707,7 +1762,7 @@ export function BetCodes() {
         </div>
       )}
 
-      <MyCodesHistory />
+      <MyCodesHistory onGenerateAgain={(settings) => void generateAgain(settings)} onUseGames={(picks) => void loadSavedSelection(picks)} />
     </div>
   );
 }

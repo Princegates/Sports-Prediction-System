@@ -1030,7 +1030,7 @@ const BOOK_PICKS_TIMEOUT_MS = 120_000;
 export function bookPicks(
   picks: BetCodePick[],
   sites: string[],
-  options: { admin_pick_id?: number } = {},
+  options: { admin_pick_id?: number; settings?: SuggestCriteria } = {},
 ): Promise<PicksBooking> {
   return post("/api/betcodes/picks", { picks, sites, ...options }, BOOK_PICKS_TIMEOUT_MS);
 }

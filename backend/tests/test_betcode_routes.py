@@ -1263,3 +1263,45 @@ def test_claiming_to_be_an_ai_pick_doesnt_waive_the_code_unless_the_picks_match(
     assert _book_featured(auth_headers, [other], 999999).status_code == 429
     assert _book_featured(auth_headers, [], pick.id).status_code == 422  # nothing to book is still invalid
     assert _codes_used(db_session) == 1
+
+
+# --- "Generate again" from the codes history ----------------------------------------------------------------------
+
+
+def test_a_code_keeps_the_settings_that_built_it_for_generate_again(auth_headers, upcoming_match, sites):
+    sites(sportybet_gh=_FakeConnector("AGAIN01"))
+    settings = {"max_legs": 6, "min_probability": 0.8, "target_odds": 12, "leagues": ["English Premier League"],
+                "avoid": [{"market": "Match Result", "selection": "Draw"}], "date_from": "2026-12-12",
+                "date_to": "2026-12-12", "exclude_match_ids": [1, 2], "days_ahead": 7}
+    picks = [{"match_id": upcoming_match.id, "market": "Match Result", "selection": "Home Win"}]
+    response = client.post("/api/betcodes/picks", json={"picks": picks, "sites": ["sportybet_gh"], "settings": settings},
+                           headers=auth_headers)
+    assert response.status_code == 200, response.text
+    (entry,) = client.get("/api/betcodes/mine", headers=auth_headers).json()
+    assert entry["settings_saved"] is True
+    kept = entry["settings"]
+    assert kept["max_legs"] == 6 and kept["min_probability"] == 0.8 and kept["target_odds"] == 12
+    assert kept["avoid"] == [{"market": "Match Result", "selection": "Draw"}]
+    # The moment it was made for doesn't carry over: no fixed dates, no exclusions -- the coming days instead.
+    assert "date_from" not in kept and "exclude_match_ids" not in kept and kept["days_ahead"] == 7
+
+
+def test_an_older_code_gets_settings_read_off_the_slip(auth_headers, upcoming_match, sites):
+    sites(sportybet_gh=_FakeConnector("OLDER01"))
+    _book(auth_headers, upcoming_match)  # no settings sent, as every code before this change
+    (entry,) = client.get("/api/betcodes/mine", headers=auth_headers).json()
+    assert entry["settings_saved"] is False
+    s = entry["settings"]
+    assert s["max_legs"] == 1 and s["leagues"] == [upcoming_match.league]
+    assert 0.5 <= s["min_probability"] <= entry["legs"][0]["model_probability"]
+
+
+def test_settings_read_off_a_priced_slip_keep_its_total():
+    from app.betcode.slip_builder import regenerate_settings
+
+    legs = [{"league": "A", "model_probability": 0.81, "decimal_odds": 1.5},
+            {"league": "B", "model_probability": 0.77, "decimal_odds": 2.0}]
+    out = regenerate_settings({"picks": []}, legs)
+    assert out == {"settings": {"max_legs": 2, "min_probability": 0.75, "leagues": ["A", "B"], "target_odds": 3.0},
+                   "settings_saved": False}
+    assert regenerate_settings({}, []) == {"settings": None, "settings_saved": False}

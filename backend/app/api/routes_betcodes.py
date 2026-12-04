@@ -378,7 +378,12 @@ def book_picks(
     slip = BookingSlip(
         user_id=user.id,
         bookmaker=", ".join(c.name for c in site_codes) or ", ".join(payload.sites),
-        criteria={"picks": [{"match_id": p.match_id, "market": p.market, "selection": p.selection} for p in payload.picks], "sites": payload.sites},
+        criteria={
+            "picks": [{"match_id": p.match_id, "market": p.market, "selection": p.selection} for p in payload.picks],
+            "sites": payload.sites,
+            **({"settings": slip_builder.keepable_settings(payload.settings.model_dump(mode="json"))}
+               if payload.settings is not None else {}),
+        },
         legs=[leg.as_json() for leg in legs],
         combined_odds=None,
         combined_probability=_combined_probability(legs),
@@ -446,6 +451,7 @@ def my_booking_slips(
                 result=slip.result,
                 created_at=slip.created_at,
                 settled_at=slip.settled_at,
+                **slip_builder.regenerate_settings(slip.criteria or {}, slip.legs or []),
             )
         )
     return out

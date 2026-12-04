@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { clearMyBookingHistory, deleteMyBookingSlip, fetchMyBookingSlips, promoteBookingSlipToTrackRecord } from "../api";
 import { useAuth } from "../lib/AuthContext";
-import type { MyBookingSlip } from "../types";
+import type { BetCodePick, MyBookingSlip, SuggestCriteria } from "../types";
 import { ErrorState } from "./ErrorState";
 import { LedgerRow } from "./LedgerRow";
 
@@ -19,7 +19,58 @@ const RESULT_LABELS: Record<MyBookingSlip["result"], string> = {
  * with no result. Collapsed by default (a toggle, not a separate page)
  * since most visits to this page are about generating a new code, not
  * reviewing old ones. */
-export function MyCodesHistory() {
+/** "Generate again": a fresh slip built the way this one was. "Use these games": the same picks, for the games
+ * that haven't started yet (re-checked against today's predictions, like a saved selection). */
+function RegenerateButtons({
+  slip,
+  onGenerateAgain,
+  onUseGames,
+}: {
+  slip: MyBookingSlip;
+  onGenerateAgain?: (settings: SuggestCriteria) => void;
+  onUseGames?: (picks: BetCodePick[]) => void;
+}) {
+  const now = Date.now();
+  const upcoming = slip.legs.filter((l) => new Date(l.kickoff).getTime() > now);
+  return (
+    <>
+      {onGenerateAgain && slip.settings && (
+        <button
+          type="button"
+          className="btn ghost"
+          style={{ padding: "2px 8px", fontSize: 12, marginRight: 8 }}
+          title={
+            slip.settings_saved
+              ? "Build a new slip from today's games with the same settings"
+              : "Build a new slip from today's games like this one: same number of games, leagues and chances"
+          }
+          onClick={() => onGenerateAgain(slip.settings!)}
+        >
+          ↻ Generate again
+        </button>
+      )}
+      {onUseGames && upcoming.length > 0 && (
+        <button
+          type="button"
+          className="btn ghost"
+          style={{ padding: "2px 8px", fontSize: 12, marginRight: 8 }}
+          title="Load these picks again (games that have started are left out)"
+          onClick={() => onUseGames(upcoming.map((l) => ({ match_id: l.match_id, market: l.market, selection: l.selection })))}
+        >
+          Use these games{upcoming.length < slip.legs.length ? ` (${upcoming.length} not started)` : ""}
+        </button>
+      )}
+    </>
+  );
+}
+
+export function MyCodesHistory({
+  onGenerateAgain,
+  onUseGames,
+}: {
+  onGenerateAgain?: (settings: SuggestCriteria) => void;
+  onUseGames?: (picks: BetCodePick[]) => void;
+} = {}) {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [slips, setSlips] = useState<MyBookingSlip[] | null>(null);
@@ -121,6 +172,7 @@ export function MyCodesHistory() {
                     ))}
                   </ol>
                   <div style={{ marginTop: 8 }}>
+                    <RegenerateButtons slip={slip} onGenerateAgain={onGenerateAgain} onUseGames={onUseGames} />
                     {publishedIds.has(slip.id) ? (
                       <span className="sub">Committed to the public track record.</span>
                     ) : (
@@ -177,6 +229,7 @@ export function MyCodesHistory() {
                     </div>
                   )}
                   <div style={{ marginTop: 8 }}>
+                    <RegenerateButtons slip={slip} onGenerateAgain={onGenerateAgain} onUseGames={onUseGames} />
                     <button
                       type="button"
                       className="btn ghost btn-icon"

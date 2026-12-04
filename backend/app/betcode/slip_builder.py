@@ -9,6 +9,7 @@ list of {"market", "selection"}, ``exclude_legs`` a list of {"match_id", "market
 from __future__ import annotations
 
 import datetime as dt
+import math
 
 from sqlalchemy.orm import Session
 
@@ -125,3 +126,41 @@ def _build(db: Session, settings: dict, *, user_salt: int | None = None) -> Conf
         return engine(db, markets=markets, **common)
     # No market chosen: the whole catalog, a different kind of bet on each game, sure bets left out.
     return select_legs_by_confidence(db, markets=(), whole_catalog=True, **common)
+
+
+# --- "Generate again" from a code in the history ----------------------------------------------------------------
+
+# Settings a fresh slip can be built from. Dates and exclusions belong to the moment the slip was made, so they
+# are dropped: a slip made "for Saturday" generates again over the coming days instead.
+_KEPT = ("max_legs", "min_probability", "target_odds", "prefer_value", "markets", "leagues", "teams", "avoid",
+         "days_ahead", "feature_all_markets", "style")
+
+
+def keepable_settings(settings: dict) -> dict:
+    kept = {k: settings[k] for k in _KEPT if settings.get(k) not in (None, [], "", False)}
+    if settings.get("date_from") and not kept.get("days_ahead"):
+        kept["days_ahead"] = 7
+    return kept
+
+
+def regenerate_settings(criteria: dict, legs: list[dict]) -> dict:
+    """{"settings", "settings_saved"} for a code in the history: the settings it was made with when they were kept,
+    else ones read off the slip -- the same number of games, its leagues, a chance floor just under its least likely
+    game and, when every game was priced, its total price."""
+
+    saved = criteria.get("settings") if isinstance(criteria, dict) else None
+    if isinstance(saved, dict) and saved:
+        return {"settings": saved, "settings_saved": True}
+    if not legs:
+        return {"settings": None, "settings_saved": False}
+    chances = [float(l.get("model_probability") or 0) for l in legs]
+    floor = max(0.5, min(0.95, math.floor(min(chances) * 20) / 20)) if chances else DEFAULT_FLOOR
+    settings: dict = {
+        "max_legs": len(legs),
+        "min_probability": round(floor, 2),
+        "leagues": sorted({str(l.get("league")) for l in legs if l.get("league")}),
+    }
+    prices = [l.get("decimal_odds") for l in legs]
+    if prices and all(isinstance(p, (int, float)) and p > 1 for p in prices):
+        settings["target_odds"] = round(math.prod(prices), 1)
+    return {"settings": settings, "settings_saved": False}
