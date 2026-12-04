@@ -974,3 +974,59 @@ def test_double_chance_bet_maps_straight_through():
     assert _parse_bet("Double Chance", "Home/Away") == ("Double Chance", "Home/Away")
     assert _parse_bet("Double Chance", "Draw/Away") == ("Double Chance", "Draw/Away")
     assert _parse_bet("Double Chance", "1X") is None
+
+
+def test_more_markets_map_onto_picks_we_price():
+    """Bet names and value shapes confirmed against a live /odds response (probe-odds, EPL, December 2026)."""
+
+    from app.data.api_football_ingest import _parse_bet
+
+    cases = {
+        ("First Half Winner", "Draw"): ("HT Result", "Draw"),
+        ("Second Half Winner", "Away"): ("2H Result", "Away"),
+        ("Goals Over/Under First Half", "Under 1.5"): ("HT Total Goals 1.5", "Under 1.5"),
+        ("Goals Over/Under - Second Half", "Over 0.5"): ("2H Total Goals 0.5", "Over 0.5"),
+        ("Total - Home", "Over 1.5"): ("Home Goals 1.5", "Over 1.5"),
+        ("Total - Away", "Under 2.5"): ("Away Goals 2.5", "Under 2.5"),
+        ("Corners Over Under", "Over 9.5"): ("Total Corners 9.5", "Over 9.5"),
+        ("Odd/Even", "Odd"): ("Total Goals Odd/Even", "Odd"),
+        ("Clean Sheet - Home", "Yes"): ("Home Clean Sheet", "Yes"),
+        ("Win to Nil - Away", "No"): ("Away Win To Nil", "No"),
+        ("Both Teams Score - First Half", "Yes"): ("HT Both Teams To Score", "Yes"),
+        ("Double Chance - First Half", "Draw/Away"): ("HT Double Chance", "Draw/Away"),
+        ("HT/FT Double", "Home/Draw"): ("HT/FT", "1/X"),
+    }
+    for (bet, value), expected in cases.items():
+        assert _parse_bet(bet, value) == expected, (bet, value)
+
+
+def test_values_we_do_not_model_are_dropped_not_stored():
+    from app.data.api_football_ingest import _parse_bet
+
+    assert _parse_bet("Total - Home", "Over 1") is None          # whole-number lines
+    assert _parse_bet("Corners Over Under", "Over 5.5") is None  # a corners line we don't model
+    assert _parse_bet("HT/FT Double", "Home/Nobody") is None
+    assert _parse_bet("Anytime Goal Scorer", "Someone") is None
+
+
+def test_newer_markets_keep_one_quote_per_pick(db_session, clubs):
+    kickoff = "2026-10-01T19:00:00+00:00"
+    import_fixtures(db_session, FakeClient({"fixtures": [{
+        "fixture": {"id": 77, "date": kickoff, "status": {"short": "NS"}},
+        "teams": {"home": {"name": "Real Madrid"}, "away": {"name": "Bayern Munich"}},
+        "goals": {"home": None, "away": None},
+    }]}), league_id=2, season=2026)
+
+    def book(name, price):
+        return {"name": name, "bets": [
+            {"name": "Match Winner", "values": [{"value": "Home", "odd": str(price)}]},
+            {"name": "Clean Sheet - Home", "values": [{"value": "Yes", "odd": str(price + 1)}]},
+        ]}
+
+    odds_client = FakeClient({"odds": [{"fixture": {"id": 77, "date": kickoff},
+                                        "bookmakers": [book("Bet365", 2.0), book("Marathonbet", 2.1)]}]})
+    import_odds(db_session, odds_client, league_id=2, season=2026)
+    rows = db_session.query(MatchOdds).all()
+    assert sum(r.market == "Match Result" for r in rows) == 2          # every bookmaker, as before
+    clean = [r for r in rows if r.market == "Home Clean Sheet"]
+    assert len(clean) == 1 and clean[0].bookmaker == "Bet365" and clean[0].decimal_odds == 3.0

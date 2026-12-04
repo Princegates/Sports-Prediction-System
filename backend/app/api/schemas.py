@@ -1070,6 +1070,9 @@ class SuggestCriteriaIn(BaseModel):
     # A slip priced near this total ("20 odds"), built only from games with a real stored bookmaker price.
     # Leave blank for the usual slip, which is priced by the betting site when it is booked.
     target_odds: float | None = Field(default=None, gt=1.0, le=1000.0)
+    # "Best value": only picks our model rates better than their stored price (a model estimate). Priced like a
+    # price slip; works with or without target_odds.
+    prefer_value: bool = False
     markets: list[str] = []
     # Empty = every league this deployment has data for; non-empty = any one
     # of these (a match only has one league, so this is a union, not an
@@ -1133,6 +1136,7 @@ class SlipRequestCriteriaIn(BaseModel):
     max_legs: int | None = None
     min_probability: float | None = None
     target_odds: float | None = None
+    prefer_value: bool = False
     markets: list[str] = Field(default_factory=list, max_length=20)
     leagues: list[str] = Field(default_factory=list, max_length=20)
     teams: list[str] = Field(default_factory=list, max_length=8)
@@ -1163,6 +1167,8 @@ class SlipRequestCriteriaOut(BaseModel):
     min_probability: float | None = None
     # The whole slip's price the member asked for ("20 odds slip"); the page sends it to /suggest.
     target_odds: float | None = None
+    # "Best value": only picks our model rates better than their stored price.
+    prefer_value: bool = False
     markets: list[str] = []
     leagues: list[str] = []
     teams: list[str] = []
@@ -1342,6 +1348,21 @@ class PricedLegOut(PickedLegOut):
 
     decimal_odds: float
     priced_by: str
+    # When that price was captured, so the page can say how fresh it is.
+    priced_at: dt.datetime | None = None
+
+
+class SlipAlternativeChangesOut(BaseModel):
+    target_odds: float | None = None
+    max_legs: int | None = None
+    min_probability: float | None = None
+
+
+class SlipAlternativeOut(BaseModel):
+    """What can be had instead when a price slip can't meet every setting -- a one-tap choice for the member."""
+
+    label: str
+    changes: SlipAlternativeChangesOut
 
 
 class PricedSuggestedPicksOut(SuggestedPicksOut):
@@ -1350,6 +1371,8 @@ class PricedSuggestedPicksOut(SuggestedPicksOut):
 
     legs: list[PricedLegOut]  # type: ignore[assignment]
     combined_odds: float
+    # Only when the slip couldn't meet every setting: reachable alternatives, best first.
+    alternatives: list[SlipAlternativeOut] = []
 
 
 class MyBookingSlipOut(BaseModel):

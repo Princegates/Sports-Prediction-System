@@ -806,6 +806,8 @@ export interface SuggestCriteria {
   max_legs?: number | null;
   /** Build a slip priced near this total ("20 odds"), from games with a real stored bookmaker price. */
   target_odds?: number | null;
+  /** "Best value": only picks our model rates better than their stored price. Priced like a price slip. */
+  prefer_value?: boolean;
   markets: string[];
   /** Empty = every league this deployment has data for; non-empty = any
    * one of these (a match only has one league, so this is a union). */
@@ -884,6 +886,8 @@ export interface SuggestedLeg {
   /** Only on a slip asked for by target odds: the real stored bookmaker price this leg was counted at. */
   decimal_odds?: number | null;
   priced_by?: string | null;
+  /** When that stored price was captured (UTC). */
+  priced_at?: string | null;
 }
 
 /** Shared response shape for /suggest and /resolve -- neither prices
@@ -896,6 +900,28 @@ export interface SuggestedPicks {
   warnings: string[];
   /** Only for a slip asked for by target odds: the legs' stored prices multiplied together. */
   combined_odds?: number | null;
+  /** Only when a price slip couldn't meet every setting: what can be had instead, best first. */
+  alternatives?: SlipAlternative[];
+}
+
+/** The super admin's slip-assistant report (GET /api/admin/slip-assistant/report). */
+export interface SlipAssistantReport {
+  days: number;
+  requests: number;
+  understood_pct: number | null;
+  intents: Record<string, number>;
+  providers: Record<string, number>;
+  median_ms: Record<string, number>;
+  slips_built: number;
+  changed_right_after_pct: number | null;
+  code_made_after_pct: number | null;
+  results_by_length: { games: string; slips: number; won_pct: number; predicted_pct: number }[];
+}
+
+/** A one-tap choice offered when count, chance floor and price don't all fit. */
+export interface SlipAlternative {
+  label: string;
+  changes: { target_odds?: number | null; max_legs?: number | null; min_probability?: number | null };
 }
 
 /** A betting site a slip can be turned into a booking code for. */
@@ -1075,6 +1101,7 @@ export interface SlipAssistantResult {
     min_probability: number | null;
     /** The whole slip's price the member asked for ("20 odds slip"). */
     target_odds: number | null;
+    prefer_value?: boolean;
     avoid?: AvoidPick[];
     markets: string[];
     leagues: string[];
@@ -1090,7 +1117,9 @@ export interface SlipAssistantResult {
 
 /** The slip settings on screen, sent with a follow-up so "make it safer" changes them instead of starting over. */
 export interface SlipAssistantCurrent {
-  max_legs: number;
+  /** Null on a price slip with no count asked for: the price decides how many games. */
+  max_legs: number | null;
+  prefer_value?: boolean;
   min_probability: number;
   target_odds?: number | null;
   avoid?: AvoidPick[];

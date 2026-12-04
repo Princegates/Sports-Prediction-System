@@ -22,6 +22,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app import ai_generation_quota
+from app.betcode import slip_builder
 from app.api.deps import get_db, require_active_access
 from app.api.rate_limit import enforce_key
 from app.api.schemas import (
@@ -33,6 +34,7 @@ from app.api.schemas import (
     PickedLegOut,
     PricedLegOut,
     PricedSuggestedPicksOut,
+    SlipAlternativeOut,
     PicksBookingIn,
     PicksBookingOut,
     RenameSavedSelectionIn,
@@ -54,15 +56,10 @@ from app import activity
 from app.assistant import slip_request
 from app.betcode import sites as betting_sites
 from app.betcode.selection import (
-    ACCUMULATOR_MARKETS,
     AI_PICKS_LEAGUES,
     ConfidencePick,
     Leg,
     resolve_legs_unpriced,
-    select_legs_accumulator,
-    select_legs_by_confidence,
-    select_legs_near_odds,
-    select_legs_featuring_every_market,
     select_random_legs,
 )
 from app.db.models import AdminPick, AuditLog, BookingSlip, Match, SavedSelection, SharedSelection, User
@@ -156,58 +153,29 @@ def suggest(
     payload: SuggestCriteriaIn, db: Session = Depends(get_db), user: User = Depends(require_active_access)
 ) -> SuggestedPicksOut | JSONResponse:
     enforce_key(f"betcodes-search:{user.id}", SEARCHES_PER_MINUTE, 60.0)
-    common = dict(
-        min_probability=payload.min_probability if payload.min_probability is not None else 0.65,
-        max_legs=payload.max_legs if payload.max_legs is not None else 8,
-        leagues=_ai_picks_leagues(tuple(payload.leagues)),
-        teams=tuple(payload.teams),
-        avoid=frozenset((a.market, a.selection) for a in payload.avoid),
-        days_ahead=payload.days_ahead,
-        date_from=payload.date_from,
-        date_to=payload.date_to,
-        exclude_match_ids=frozenset(payload.exclude_match_ids),
-        exclude_legs=frozenset((leg.match_id, leg.market) for leg in payload.exclude_legs),
-        user_salt=user.id,
-    )
-    if payload.target_odds:
-        odds_args = {k: v for k, v in common.items() if k != "max_legs"}
-        if payload.max_legs is not None:
-            odds_args["max_legs"] = payload.max_legs
-        pick = select_legs_near_odds(
-            db, target_odds=payload.target_odds, markets=tuple(payload.markets), whole_catalog=not payload.markets,
-            **odds_args,
-        )
-    elif payload.style == "accumulator":
-        accumulator = {k: v for k, v in common.items() if k != "min_probability"}
-        pick: ConfidencePick = select_legs_accumulator(
-            db, markets=tuple(payload.markets) or ACCUMULATOR_MARKETS,
-            **({"min_probability": payload.min_probability} if payload.min_probability is not None else {}),
-            **accumulator,
-        )
-    elif payload.markets:
-        engine = select_legs_featuring_every_market if payload.feature_all_markets else select_legs_by_confidence
-        pick = engine(db, markets=tuple(payload.markets), **common)
-    else:
-        # No market chosen: the whole catalog, every leg a different
-        # market, sure bets left out (see selection.SURE_BET_CEILING).
-        pick = select_legs_by_confidence(db, markets=(), whole_catalog=True, **common)
+    priced_slip = slip_builder.is_priced(payload.model_dump())
+    pick: ConfidencePick = slip_builder.build(db, payload.model_dump(), user_salt=user.id)
+    common = {"max_legs": payload.max_legs if payload.max_legs is not None else slip_builder.DEFAULT_LEGS}
     activity.record(db, user, "ai_generation.search", {
         "legs": len(pick.legs), "max_legs": common["max_legs"], "style": payload.style or "standard",
         "markets": ", ".join(payload.markets[:6]) or "all (no market chosen)",
         **({"target_odds": payload.target_odds} if payload.target_odds else {}),
+        **({"value": True} if payload.prefer_value else {}),
         "leagues": ", ".join(payload.leagues[:5]) or "default leagues",
     })
-    if payload.target_odds and pick.combined_odds is not None:
+    if priced_slip and pick.combined_odds is not None:
         # A slip built to a price carries each game's stored price; an ordinary one never does.
         priced = PricedSuggestedPicksOut(
             legs=[
                 PricedLegOut(
                     **leg_out.model_dump(), decimal_odds=leg.decimal_odds or 0.0, priced_by=leg.priced_by or "",
+                    priced_at=leg.priced_at,
                 )
                 for leg, leg_out in zip(pick.legs, _picked_legs_to_out(pick.legs))
             ],
             combined_probability=pick.combined_probability, candidates_considered=pick.candidates_considered,
             warnings=pick.warnings, combined_odds=pick.combined_odds,
+            alternatives=[SlipAlternativeOut(**a) for a in pick.alternatives],
         )
         return JSONResponse(priced.model_dump(mode="json"))
     return SuggestedPicksOut(
@@ -246,6 +214,7 @@ def slip_assistant(
     # What was understood, never what was typed.
     activity.record(db, user, "slip_assistant.request", {
         "understood": result is not None, "intent": result.intent if result else None,
+        "provider": result.provider if result else None, "ms": result.ms if result else None,
         "summary": (result.summary if result else None),
     })
     if result is None:
@@ -262,7 +231,7 @@ def slip_assistant(
         summary=result.summary,
         criteria=SlipRequestCriteriaOut(
             max_legs=c.get("max_legs"), min_probability=c.get("min_probability"),
-            target_odds=c.get("target_odds"),
+            target_odds=c.get("target_odds"), prefer_value=bool(c.get("prefer_value")),
             markets=c.get("markets", []), leagues=c.get("leagues", []), teams=c.get("teams", []),
             avoid=[AvoidIn(**a) for a in c.get("avoid", [])],
             date_from=dt.date.fromisoformat(c["date_from"]) if c.get("date_from") else None,

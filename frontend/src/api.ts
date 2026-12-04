@@ -1,4 +1,5 @@
 import type {
+  SlipAssistantReport,
   PickExplanation,
   SlipAssistantCurrent,
   SlipAssistantResult,
@@ -464,6 +465,10 @@ export interface AuditLogFilters {
   category?: string;
   since?: string;
   until?: string;
+}
+
+export function fetchSlipAssistantReport(days = 30): Promise<SlipAssistantReport> {
+  return get(`/api/admin/slip-assistant/report?days=${days}`);
 }
 
 export function fetchAuditLog(filters: AuditLogFilters = {}): Promise<AuditLogPage> {

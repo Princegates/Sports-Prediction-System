@@ -375,6 +375,8 @@ class Leg:
     # from behind the criteria's own (possibly unset) price_bookmaker. None
     # exactly when decimal_odds is None.
     priced_by: str | None = None
+    # When that stored price was captured -- shown so a member can see how fresh it is. Only set on price slips.
+    priced_at: dt.datetime | None = None
     # "won" | "lost" | "unresolved" once the owning pick has settled (see
     # app.pick_settlement), None on every live/pending leg. Never persisted
     # by as_json() -- a leg is only ever built already-settled when a caller
@@ -446,7 +448,9 @@ def _latest_odds(
     return latest
 
 
-def _latest_prices_for(db: Session, pool: dict[int, list[Leg]]) -> dict[tuple[int, str, str], tuple[float, str]]:
+def _latest_prices_for(
+    db: Session, pool: dict[int, list[Leg]],
+) -> dict[tuple[int, str, str], tuple[float, str, dt.datetime]]:
     """The most recent stored (price, bookmaker) for just the (match, market, selection) triples in ``pool`` -- the
     same answer as ``_latest_odds`` with no bookmaker chosen, but worked out inside the database so only one row per
     triple comes back, not every snapshot every bookmaker ever stored (which is what made a wide search slow)."""
@@ -464,15 +468,16 @@ def _latest_prices_for(db: Session, pool: dict[int, list[Leg]]) -> dict[tuple[in
         .where(*keep).group_by(MatchOdds.match_id, MatchOdds.market, MatchOdds.selection).subquery()
     )
     rows = db.execute(
-        select(MatchOdds.match_id, MatchOdds.market, MatchOdds.selection, MatchOdds.decimal_odds, MatchOdds.bookmaker)
+        select(MatchOdds.match_id, MatchOdds.market, MatchOdds.selection, MatchOdds.decimal_odds, MatchOdds.bookmaker,
+               MatchOdds.captured_at)
         .join(newest, and_(MatchOdds.match_id == newest.c.mid, MatchOdds.market == newest.c.mk,
                            MatchOdds.selection == newest.c.sel, MatchOdds.captured_at == newest.c.at))
         .where(*keep).order_by(MatchOdds.id.asc())
     ).all()
-    latest: dict[tuple[int, str, str], tuple[float, str]] = {}
-    for match_id, market, selection, odds, bookmaker in rows:
+    latest: dict[tuple[int, str, str], tuple[float, str, dt.datetime]] = {}
+    for match_id, market, selection, odds, bookmaker, captured_at in rows:
         if (match_id, market, selection) in wanted:
-            latest[(match_id, market, selection)] = (odds, bookmaker)
+            latest[(match_id, market, selection)] = (odds, bookmaker, captured_at)
     return latest
 
 
@@ -1016,6 +1021,9 @@ class ConfidencePick:
     warnings: list[str] = field(default_factory=list)
     # Only set by select_legs_near_odds: the product of the legs' real stored prices.
     combined_odds: float | None = None
+    # Only from select_legs_near_odds when the slip can't meet every setting: what can be had instead, each
+    # {"label": str, "changes": {setting: value}}.
+    alternatives: list[dict] = field(default_factory=list)
 
 
 def _match_window(
@@ -1963,19 +1971,214 @@ ODDS_TARGET_MAX = 1000.0
 # How many games a price slip is planned around when no count is given: the price a game typically adds. 50 odds is
 # about 11 games, not 27 near-certain ones at 1.15 each.
 ODDS_TYPICAL_LEG_PRICE = 1.45
+MAX_KIND_SHARE = 0.5  # the most of a slip one kind of bet may be, when there is a choice
 # The more games, the safer each must be: from this many games the floor rises with the length of the slip
 # (6 games 74%, 10 games 82%, 14 games 90%), never below the member's own and never above the max.
-MAX_KIND_SHARE = 0.5  # the most of a slip one kind of bet may be, when there is a choice
 SAFER_FLOOR_FROM_GAMES = 5
 SAFER_FLOOR_BASE = 0.62
 SAFER_FLOOR_PER_GAME = 0.02
 SAFER_FLOOR_MAX = 0.90
-ODDS_SWAP_LIMIT = 40  # most game-for-game trades tried when the likeliest games can't land inside the band
 ODDS_TIME_BUDGET_SECONDS = 4.0  # stop trying further combinations after this long and use the closest so far
+# The optimiser: how hard the price is pushed against likelihood at most, and how many one-game changes are tried
+# to land the total inside the band and then make the slip likelier without leaving it.
+_MU_MAX = 60.0
+_MU_STEPS = 32
+_REPAIR_STEPS = 40
+# "Best value": only picks where our chance times the bookmaker's price is at least this (the model rates the pick
+# better than the price does). A model estimate, never a promise.
+VALUE_MIN_EDGE = 1.0
+# Floors offered as a trade-off when the member's own can't reach the price, in this order.
+_FLOOR_OFFERS = (0.80, 0.75, 0.70, 0.65, 0.60, 0.55, 0.50)
 
 
 def typical_leg_count(target_odds: float) -> int:
     return max(3, min(ODDS_TARGET_HARD_LEGS, math.ceil(math.log(target_odds) / math.log(ODDS_TYPICAL_LEG_PRICE))))
+
+
+def _safer_floor(games: int) -> float:
+    return round(min(SAFER_FLOOR_MAX, SAFER_FLOOR_BASE + SAFER_FLOOR_PER_GAME * games), 2)
+
+
+class _Optimiser:
+    """Chooses games for a price slip: the likeliest slip (highest chance that every game wins) whose prices multiply
+    into the band, with one game per match, ``n`` games exactly (or at most ``limit`` when no count was asked for),
+    and no kind of bet more than ``cap`` times.
+
+    How: a slip's chance is the sum of its games' log-chances and its price the sum of their log-prices, so the best
+    slip for a given trade-off ``mu`` between the two is simply each match's best game by ``log p + mu * log price``,
+    best matches first. ``mu`` is searched until the price lands on the target, then single-game changes (swap one,
+    add one, drop one) bring the total inside the band and make the slip as likely as possible without leaving it.
+    Fast (milliseconds for hundreds of games) and the same answer for the same inputs.
+    """
+
+    def __init__(self, options: list[Leg], kinds: list[str], indexes: list[int], *, target: float, low: float,
+                 high: float, n: int | None, limit: int, cap: int):
+        self.o, self.k = options, kinds
+        self.idx = indexes
+        self.n, self.limit, self.cap = n, limit, cap
+        self.lp = {i: math.log(options[i].model_probability) for i in indexes}
+        self.lo = {i: math.log(options[i].decimal_odds) for i in indexes}
+        self.t, self.lo_band, self.hi_band = math.log(target), math.log(low), math.log(high)
+        self.by_match: dict[int, list[int]] = {}
+        for i in indexes:
+            self.by_match.setdefault(options[i].match_id, []).append(i)
+
+    def _odds(self, chosen: list[int]) -> float:
+        return sum(self.lo[i] for i in chosen)
+
+    def _chance(self, chosen: list[int]) -> float:
+        return sum(self.lp[i] for i in chosen)
+
+    def pick(self, mu: float) -> list[int]:
+        ranked = []
+        for legs in self.by_match.values():
+            order = sorted(legs, key=lambda i: -(self.lp[i] + mu * self.lo[i]))
+            ranked.append((self.lp[order[0]] + mu * self.lo[order[0]], order))
+        ranked.sort(key=lambda r: -r[0])
+        chosen: list[int] = []
+        per_kind: Counter[str] = Counter()
+        want = self.n or self.limit
+        for _, order in ranked:
+            if len(chosen) >= want:
+                break
+            for i in order:
+                if not self.n and self.lp[i] + mu * self.lo[i] <= 0:
+                    break  # with no count asked for, a game that lowers the objective is left out
+                if per_kind[self.k[i]] < self.cap:
+                    chosen.append(i)
+                    per_kind[self.k[i]] += 1
+                    break
+        return chosen
+
+    def in_band(self, chosen: list[int]) -> bool:
+        odds = self._odds(chosen)
+        return self._band_ok(odds, len(chosen))
+
+    def _moves(self, chosen: list[int]):
+        """Every single-game change that keeps one game per match and the per-kind cap, as
+        (d_odds, d_chance, new_len, apply) -- deltas, so scoring a move costs nothing."""
+        used = {self.o[i].match_id: i for i in chosen}
+        per_kind = Counter(self.k[i] for i in chosen)
+        in_slip = set(chosen)
+        free = [j for j in self.idx if j not in in_slip]
+        n_now = len(chosen)
+        for pos, a in enumerate(chosen):
+            for b in free:
+                mb = self.o[b].match_id
+                if mb in used and used[mb] != a:
+                    continue
+                if self.k[b] != self.k[a] and per_kind[self.k[b]] >= self.cap:
+                    continue
+                yield (self.lo[b] - self.lo[a], self.lp[b] - self.lp[a], n_now, ("swap", pos, b))
+        if not self.n:
+            if n_now < self.limit:
+                for b in free:
+                    if self.o[b].match_id not in used and per_kind[self.k[b]] < self.cap:
+                        yield (self.lo[b], self.lp[b], n_now + 1, ("add", None, b))
+            if n_now > 1:
+                for pos, a in enumerate(chosen):
+                    yield (-self.lo[a], -self.lp[a], n_now - 1, ("drop", pos, None))
+
+    def _band_ok(self, odds: float, count: int) -> bool:
+        return count > 0 and self.lo_band - 1e-12 <= odds <= self.hi_band + 1e-12 and (not self.n or count == self.n)
+
+    @staticmethod
+    def _apply(chosen: list[int], how: tuple) -> list[int]:
+        kind, pos, b = how
+        if kind == "swap":
+            return chosen[:pos] + [b] + chosen[pos + 1:]
+        if kind == "add":
+            return chosen + [b]
+        return chosen[:pos] + chosen[pos + 1:]
+
+    def repair(self, chosen: list[int]) -> list[int]:
+        for _ in range(_REPAIR_STEPS):
+            odds, chance = self._odds(chosen), self._chance(chosen)
+            inside = self._band_ok(odds, len(chosen))
+            gap_now = abs(odds - self.t)
+            best, best_key = None, None
+            for d_odds, d_chance, count, how in self._moves(chosen):
+                new_odds = odds + d_odds
+                if self._band_ok(new_odds, count):
+                    if inside and d_chance <= 1e-12:
+                        continue
+                    key = (1, chance + d_chance)
+                elif inside:
+                    continue
+                else:
+                    gap = abs(new_odds - self.t)
+                    if gap >= gap_now - 1e-12:
+                        continue
+                    key = (0, -gap)
+                if best_key is None or key > best_key:
+                    best, best_key = how, key
+            if best is None:
+                break
+            chosen = self._apply(chosen, best)
+        return chosen
+
+    def solve(self) -> list[int]:
+        """The best slip found: in the band if any is, else the one closest to the target."""
+        if not self.idx:
+            return []
+        # The price rises with mu; with a count asked for, a negative mu (favouring shorter prices) can be needed to
+        # bring a slip of likely-but-long-priced games down to the target.
+        floor_mu = -_MU_MAX if self.n else 0.0
+        low_pick, high_pick = self.pick(floor_mu), self.pick(_MU_MAX)
+        if self._odds(low_pick) >= self.t or self._odds(high_pick) <= self.t:
+            starts = [low_pick, high_pick, self.pick(0.0)]
+        else:
+            lo_mu, hi_mu = floor_mu, _MU_MAX
+            for _ in range(_MU_STEPS):
+                mid = (lo_mu + hi_mu) / 2
+                if self._odds(self.pick(mid)) >= self.t:
+                    hi_mu = mid
+                else:
+                    lo_mu = mid
+            starts = [self.pick(lo_mu), self.pick(hi_mu)]
+        results = [self.repair(s) for s in starts if s]
+        if not results:
+            return []
+        inside = [r for r in results if self.in_band(r)]
+        if inside:
+            return max(inside, key=self._chance)
+        return min(results, key=lambda r: (abs(self._odds(r) - self.t) + (abs(self.n - len(r)) if self.n else 0)))
+
+    def reachable(self) -> tuple[float, float]:
+        """The lowest and highest total price a slip of this shape can have (``n`` games, or up to ``limit``)."""
+        low_pick, high_pick = self.pick(-_MU_MAX), self.pick(_MU_MAX)
+        return math.exp(self._odds(low_pick)), math.exp(self._odds(high_pick))
+
+
+def _priced_options(
+    db: Session, *, min_probability: float, markets: tuple[str, ...], leagues: tuple[str, ...], league: str | None,
+    teams: tuple[str, ...], avoid: frozenset[tuple[str, str | None]], days_ahead: int, date_from: dt.date | None,
+    date_to: dt.date | None, exclude_match_ids: frozenset[int], exclude_legs: frozenset[tuple[int, str]],
+    user_salt: int | None, whole_catalog: bool, prefer_value: bool,
+) -> list[Leg]:
+    """Every priced leg (a game's strongest pick in each market, with the latest stored price), likeliest first.
+    With ``prefer_value`` only legs our model rates better than their price (chance x price >= VALUE_MIN_EDGE)."""
+
+    pool = _build_random_pool(
+        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, teams=teams, avoid=avoid,
+        days_ahead=days_ahead, date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids,
+        exclude_legs=exclude_legs, whole_catalog=whole_catalog, team_driven=True,
+    )
+    prices = _latest_prices_for(db, pool)
+    options: list[Leg] = []
+    for legs in pool.values():
+        for leg in legs:
+            quote = prices.get((leg.match_id, leg.market, leg.selection))
+            if quote is None or quote[0] <= 1.0:
+                continue
+            if prefer_value and leg.model_probability * quote[0] < VALUE_MIN_EDGE:
+                continue
+            options.append(dataclasses.replace(leg, decimal_odds=quote[0], priced_by=quote[1], priced_at=quote[2]))
+    options.sort(
+        key=lambda leg: (-(leg.model_probability + _user_jitter(user_salt, leg.match_id, leg.market, leg.selection)),
+                         leg.kickoff, leg.match_id, leg.market),
+    )
+    return options
 
 
 def select_legs_near_odds(
@@ -1996,18 +2199,24 @@ def select_legs_near_odds(
     exclude_legs: frozenset[tuple[int, str]] = frozenset(),
     user_salt: int | None = None,
     whole_catalog: bool = False,
+    prefer_value: bool = False,
 ) -> ConfidencePick:
     """A slip whose combined price lands near ``target_odds`` ("a 20 odds slip"), built only from legs that have a
     real stored bookmaker price -- no price is ever estimated, so a game nobody has quoted is not a candidate.
 
-    The slip is planned around a sensible number of games for the price (``typical_leg_count``); only if that can't
-    reach the price are up to 30 games used. A member-given count with the price means exactly that many games. With no bet
-    type chosen it uses a different kind of bet on every game and only then a kind twice (then three times...), as
-    far as the games at the member's chance floor allow; the floor itself is never lowered. Within one try, likeliest games
-    go in first and the last is the one that lands closest inside the band (``ODDS_BAND_BELOW`` to
-    ``ODDS_BAND_ABOVE`` times the target); if the likeliest games can't land there, games are traded for
-    longer-priced ones. When nothing reaches the band the closest slip is returned with a warning that says how far
-    it got, never presented as if it met the target.
+    Among all slips that fit, the one most likely to win (see ``_Optimiser``), under these rules:
+
+    * the member's chance floor is never lowered;
+    * a game count asked for with the price means exactly that many games; with none, the slip is planned around
+      ``typical_leg_count`` games and only goes up to 30 if that can't reach the price;
+    * the more games, the safer each must be: a floor that rises with the slip's length is tried first, while it
+      still leaves a mix of bet types;
+    * with no bet type chosen, the fewest repeats of a kind of bet first, and never more than half the slip on one
+      kind when there is a choice;
+    * ``prefer_value``: only picks our model rates better than their price.
+
+    When nothing fits, the closest slip comes back with a warning, and ``alternatives`` says what *is* reachable --
+    the same count at a lower price, the price with a different count, or a lower floor -- for the member to choose.
     """
 
     warnings: list[str] = []
@@ -2017,258 +2226,101 @@ def select_legs_near_odds(
             warnings=[f"Target odds must be between 1 and {ODDS_TARGET_MAX:g}."],
         )
 
-    # The member's chance floor is never lowered to find more variety: "safe" stays safe.
-    floors = [min_probability]
-    pool = _build_random_pool(
-        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, teams=teams, avoid=avoid,
-        days_ahead=days_ahead, date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids,
-        exclude_legs=exclude_legs, whole_catalog=whole_catalog, team_driven=True,
+    common = dict(
+        markets=markets, leagues=leagues, league=league, teams=teams, avoid=avoid, days_ahead=days_ahead,
+        date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids, exclude_legs=exclude_legs,
+        user_salt=user_salt, whole_catalog=whole_catalog, prefer_value=prefer_value,
     )
-    prices = _latest_prices_for(db, pool)
-    # Every priced leg of every game (a game's strongest pick in each market), likeliest first; one per game is used.
-    options: list[Leg] = []
-    for legs in pool.values():
-        for leg in legs:
-            quote = prices.get((leg.match_id, leg.market, leg.selection))
-            if quote is not None and quote[0] > 1.0:
-                options.append(dataclasses.replace(leg, decimal_odds=quote[0], priced_by=quote[1]))
-    options.sort(
-        key=lambda leg: (-(leg.model_probability + _user_jitter(user_salt, leg.match_id, leg.market, leg.selection)),
-                         leg.kickoff, leg.match_id, leg.market),
-    )
-    considered = len({leg.match_id for leg in options})
-    if not options:
+    # Built once at the lowest floor a trade-off might offer, then narrowed per try.
+    pool_floor = min(min_probability, _FLOOR_OFFERS[-1])
+    options = _priced_options(db, min_probability=pool_floor, **common)
+    considered = len({leg.match_id for leg in options if leg.model_probability >= min_probability - 1e-9})
+    at_floor = [i for i, leg in enumerate(options) if leg.model_probability >= min_probability - 1e-9]
+    if not at_floor:
+        what = "rate better than their price" if prefer_value else "have a stored bookmaker price"
         warnings.append(
-            f"None of the games in this window both meet {min_probability:.0%} and have a stored bookmaker price, "
-            "so a slip can't be built to a target price. Widen the dates or leagues, lower the accuracy, or "
-            "capture odds for these leagues first (Settings -> Data sources)."
+            f"None of the games in this window both meet {min_probability:.0%} and {what}, so a slip can't be built "
+            "to a target price. Widen the dates or leagues, lower the accuracy, or capture odds for these leagues "
+            "first (Settings -> Data sources)."
         )
         return ConfidencePick(legs=[], combined_probability=1.0, candidates_considered=0, combined_odds=1.0,
                               warnings=warnings)
 
     low, high = target_odds * ODDS_BAND_BELOW, target_odds * ODDS_BAND_ABOVE
-    kind_of = (lambda leg: _bet_group(leg.market)) if not markets else (lambda leg: leg.market)
-    kinds = [kind_of(leg) for leg in options]  # parallel to ``options``
+    kinds = [_bet_group(leg.market) if not markets else leg.market for leg in options]
+    exact = max_legs if max_legs else None
+    limits = [exact] if exact else sorted({typical_leg_count(target_odds), ODDS_TARGET_HARD_LEGS})
+    started = time.monotonic()
 
-    def assemble(indexes: list[int], cap: int, limit: int) -> tuple[list[int], float]:
-        """One try over the options at ``indexes`` (likeliest first): at most ``cap`` legs of a kind, ``limit`` legs."""
-
-        chosen: list[int] = []
-        games: set[int] = set()
-        per_kind: Counter[str] = Counter()
-        product = 1.0
-
-        def usable(i: int) -> bool:
-            return options[i].match_id not in games and per_kind[kinds[i]] < cap
-
-        def take(i: int) -> None:
-            nonlocal product
-            chosen.append(i)
-            games.add(options[i].match_id)
-            per_kind[kinds[i]] += 1
-            product *= options[i].decimal_odds
-
-        for _ in range(limit + ODDS_SWAP_LIMIT):
-            room = len(chosen) < limit
-            closers: list[int] = []
-            nxt = None
-            if room:
-                for i in indexes:
-                    if i in chosen or not usable(i):
-                        continue
-                    stepped = product * options[i].decimal_odds
-                    if low <= stepped <= high:
-                        closers.append(i)
-                    elif nxt is None and stepped <= high:
-                        nxt = i
-            if closers:
-                # Of the legs that finish the slip in the band, the one that lands closest to the target among
-                # the likelier half -- the first (likeliest) is taken unless another is clearly closer.
-                take(min(closers[: max(1, len(closers) // 2)],
-                         key=lambda i: abs(product * options[i].decimal_odds - target_odds)))
-                break
-            if nxt is not None:
-                take(nxt)
-                continue
-            if product >= low:
-                break
-            # Out of games that fit under the band: trade one game for a longer-priced one (the smallest loss of
-            # likelihood that reaches the band, else the biggest step up), then try to add or close again.
-            best = None
-            for c in chosen:
-                oc = options[c]
-                for x in indexes:
-                    ox = options[x]
-                    if x in chosen or ox.decimal_odds <= oc.decimal_odds:
-                        continue
-                    if ox.match_id in games and ox.match_id != oc.match_id:
-                        continue
-                    if kinds[x] != kinds[c] and per_kind[kinds[x]] >= cap:
-                        continue
-                    stepped = product / oc.decimal_odds * ox.decimal_odds
-                    if stepped > high:
-                        continue
-                    score = (1, ox.model_probability - oc.model_probability) if stepped >= low else (0, stepped)
-                    if best is None or score > best[0]:
-                        best = (score, c, x, stepped)
-            if best is None:
-                break
-            _, out_i, in_i, _ = best
-            games.discard(options[out_i].match_id)
-            per_kind[kinds[out_i]] -= 1
-            chosen[chosen.index(out_i)] = in_i
-            games.add(options[in_i].match_id)
-            per_kind[kinds[in_i]] += 1
-            product = product / options[out_i].decimal_odds * options[in_i].decimal_odds
-            if product >= low:
-                break
-        return chosen, product
-
-    def assemble_exact(indexes: list[int], cap: int, n: int) -> tuple[list[int], float]:
-        """``n`` games whose prices multiply into the band: each slot takes the likeliest game priced near what the
-        slots left still need per game (the n-th root of what is missing), then games are traded one for one to
-        bring the total into the band."""
-
-        chosen: list[int] = []
-        games: set[int] = set()
-        per_kind: Counter[str] = Counter()
-        product = 1.0
-
-        def usable(i: int) -> bool:
-            return options[i].match_id not in games and per_kind[kinds[i]] < cap
-
-        def take(i: int) -> None:
-            nonlocal product
-            chosen.append(i)
-            games.add(options[i].match_id)
-            per_kind[kinds[i]] += 1
-            product *= options[i].decimal_odds
-
-        while len(chosen) < n:
-            left = n - len(chosen)
-            free = [i for i in indexes if i not in chosen and usable(i)]
-            if not free:
-                break
-            if left == 1:
-                close = [i for i in free if low <= product * options[i].decimal_odds <= high]
-                pool_ = close or free
-                take(min(pool_, key=lambda i: abs(math.log(product * options[i].decimal_odds / target_odds))))
-                break
-            need = (target_odds / product) ** (1.0 / left)
-            near = [i for i in free if need * 0.92 <= options[i].decimal_odds <= need * 1.12]
-            take(near[0] if near else min(free, key=lambda i: abs(math.log(options[i].decimal_odds / need))))
-
-        # Same number of games, a better price: swap one for another of a different price.
-        for _ in range(ODDS_SWAP_LIMIT):
-            if low <= product <= high or len(chosen) < n:
-                break
-            best = None
-            for c in chosen:
-                oc = options[c]
-                for x in indexes:
-                    ox = options[x]
-                    if x in chosen or (ox.match_id in games and ox.match_id != oc.match_id):
-                        continue
-                    if kinds[x] != kinds[c] and per_kind[kinds[x]] >= cap:
-                        continue
-                    stepped = product / oc.decimal_odds * ox.decimal_odds
-                    gap_now, gap_new = abs(math.log(product / target_odds)), abs(math.log(stepped / target_odds))
-                    if gap_new >= gap_now:
-                        continue
-                    score = (1, oc.model_probability - ox.model_probability) if low <= stepped <= high else (0, -gap_new)
-                    if best is None or score > best[0]:
-                        best = (score, c, x, stepped)
-            if best is None:
-                break
-            _, out_i, in_i, product = best
-            games.discard(options[out_i].match_id)
-            per_kind[kinds[out_i]] -= 1
-            chosen[chosen.index(out_i)] = in_i
-            games.add(options[in_i].match_id)
-            per_kind[kinds[in_i]] += 1
-        return chosen, product
-
-    # What to try, in order of giving way (see the docstring): the fewest repeats of a kind first. The first try that
-    # reaches the band wins.
-    kinds_priced = len(set(kinds))
-    exact = bool(max_legs)  # a count AND a price: that many games, at about that price
-    limits = [max_legs] if max_legs else sorted({typical_leg_count(target_odds), ODDS_TARGET_HARD_LEGS})
+    def caps_for(limit: int, kinds_at: int, scaled: bool) -> list[int]:
+        if kinds_at < 2:
+            return [limit]
+        share = max(1, math.ceil(limit * MAX_KIND_SHARE))
+        base = max(1, math.ceil(limit / kinds_at)) if exact else 1
+        caps = sorted({c for c in (base, base + 1, base + 2, share) if c <= max(base, share)})
+        return caps[:2] if scaled else caps
 
     def tiers_for(limit: int) -> list[tuple[float, bool]]:
-        """Chance floors to try, safest first: the more games, the safer each must be (risk multiplies), so a long
-        slip first tries a floor that rises with its length -- but only if that floor still leaves a mix of bet types.
-        The member's own floor is always the last resort and never lowered."""
-
         tiers: list[tuple[float, bool]] = []
-        if not markets and limit >= SAFER_FLOOR_FROM_GAMES:
-            scaled = round(min(SAFER_FLOOR_MAX, SAFER_FLOOR_BASE + SAFER_FLOOR_PER_GAME * limit), 2)
-            if scaled > min_probability + 0.005:
-                tiers.append((scaled, True))
+        if not markets and limit >= SAFER_FLOOR_FROM_GAMES and _safer_floor(limit) > min_probability + 0.005:
+            tiers.append((_safer_floor(limit), True))
         tiers.append((min_probability, False))
         return tiers
 
-    started = time.monotonic()
+    def attempt(floor: float, limit: int, cap: int) -> tuple[list[int], bool]:
+        indexes = [i for i, leg in enumerate(options) if leg.model_probability >= floor - 1e-9]
+        opt = _Optimiser(options, kinds, indexes, target=target_odds, low=low, high=high, n=exact, limit=limit, cap=cap)
+        chosen = opt.solve()
+        return chosen, opt.in_band(chosen)
+
     chosen: list[int] = []
-    product, used_floor, used_cap, used_kinds, closest = 1.0, min_probability, 1, kinds_priced, None
+    used_floor, used_cap, used_kinds, closest = min_probability, 1, 0, None
     reached = False
     for limit in limits:
         for floor, scaled in tiers_for(limit):
-            indexes = [i for i, leg in enumerate(options) if leg.model_probability >= floor - 1e-9]
-            kinds_at = len({kinds[i] for i in indexes})
-            if not indexes or (scaled and kinds_at < min(3, kinds_priced)):
+            kinds_at = len({kinds[i] for i, leg in enumerate(options) if leg.model_probability >= floor - 1e-9})
+            if kinds_at == 0 or (scaled and kinds_at < min(3, len(set(kinds)))):
                 continue
-            base_cap = max(1, math.ceil(limit / kinds_at))
-            if markets:
-                caps = [base_cap]
-            elif exact:
-                caps = [base_cap, base_cap + 1, base_cap + 2, limit]
-            else:
-                caps = [1, 2, 3, 5]
-            if scaled:
-                caps = caps[:2]  # a safer floor is only worth it with a real mix of kinds
-            # With two or more kinds to choose from, no kind is ever more than half the slip: better to say the
-            # price can't be reached than to pile a slip onto one market.
-            share_cap = max(base_cap, math.ceil(limit * MAX_KIND_SHARE)) if kinds_at >= 2 else limit
-            caps = sorted({min(c, share_cap) for c in caps}) if kinds_at >= 2 else [limit]
-            for cap in caps:
+            for cap in caps_for(limit, kinds_at, scaled):
                 if time.monotonic() - started > ODDS_TIME_BUDGET_SECONDS and closest is not None:
                     break
-                attempt, attempt_product = (assemble_exact(indexes, cap, limit) if exact
-                                            else assemble(indexes, cap, limit))
-                full = len(attempt) == limit if exact else True
-                if attempt and full and attempt_product >= low and (not exact or attempt_product <= high):
-                    chosen, product, used_floor, used_cap, used_kinds, reached = (
-                        attempt, attempt_product, floor, cap, kinds_at, True)
+                picked, ok = attempt(floor, limit, cap)
+                if ok:
+                    chosen, used_floor, used_cap, used_kinds, reached = picked, floor, cap, kinds_at, True
                     break
-                gap = abs(math.log(max(attempt_product, 1e-9) / target_odds)) + (abs(limit - len(attempt)) * 0.5 if exact else 0)
-                if attempt and (closest is None or gap < closest[0]):
-                    closest = (gap, attempt, attempt_product, floor, cap, kinds_at)
+                if picked:
+                    product = math.exp(sum(math.log(options[i].decimal_odds) for i in picked))
+                    gap = abs(math.log(product / target_odds)) + (abs(exact - len(picked)) * 0.5 if exact else 0)
+                    if closest is None or gap < closest[0]:
+                        closest = (gap, picked, floor, cap, kinds_at)
             if reached:
                 break
         if reached:
             break
     if not reached and closest is not None:
-        _, chosen, product, used_floor, used_cap, used_kinds = closest
+        _, chosen, used_floor, used_cap, used_kinds = closest
 
     legs_out = [options[i] for i in chosen]
     probability = 1.0
+    product = 1.0
     for leg in legs_out:
         probability *= leg.model_probability
-    if legs_out and used_floor > min_probability + 0.005:
+        product *= leg.decimal_odds
+    if len(legs_out) >= SAFER_FLOOR_FROM_GAMES and used_floor > min_probability + 0.005:
         warnings.append(
             f"A slip of {len(legs_out)} games needs safer games, so each one is at least {used_floor:.0%} likely "
             f"(you asked for {min_probability:.0%} or more)."
         )
-    if legs_out and not markets and used_cap > 1:
+    if legs_out and not markets and used_cap > 1 and 0 < used_kinds <= 2:
         warnings.append(
             f"Only {used_kinds} kind{'s' if used_kinds != 1 else ''} of bet are at least {used_floor:.0%} likely "
             f"and have a stored price, so a kind of bet is used up to {used_cap} times. Lower the chance floor to "
             "bring in more kinds."
         )
-    if exact and legs_out and len(legs_out) != max_legs:
+    if exact and legs_out and len(legs_out) != exact:
         warnings.append(
             f"Only {len(legs_out)} game{'s' if len(legs_out) != 1 else ''} with a stored price fit "
-            f"{max_legs} games at about {target_odds:g} odds."
+            f"{exact} games at about {target_odds:g} odds."
         )
     if product < low:
         warnings.append(
@@ -2281,7 +2333,128 @@ def select_legs_near_odds(
             f"{target_odds:g} asked for: there aren't enough shorter-priced games to bring it down. Lower the chance "
             "floor or ask for fewer games."
         )
+
+    alternatives: list[dict] = []
+    if not reached:
+        alternatives = _alternatives(options, kinds, target_odds=target_odds, min_probability=min_probability,
+                                     exact=exact, markets=markets)
     return ConfidencePick(
         legs=legs_out, combined_probability=probability, candidates_considered=considered,
-        warnings=warnings, combined_odds=product if legs_out else 1.0,
+        warnings=warnings, combined_odds=product if legs_out else 1.0, alternatives=alternatives,
     )
+
+
+def _alternatives(options: list[Leg], kinds: list[str], *, target_odds: float, min_probability: float,
+                  exact: int | None, markets: tuple[str, ...]) -> list[dict]:
+    """What the member *can* have when count, floor and price don't all fit: keep the count at the price it can
+    reach, keep the price with the count that reaches it, or the highest lower floor that fits all three. Each is
+    {"label", "changes"} -- the settings to rerun with."""
+
+    def shaped(floor: float, n: int | None, limit: int, target: float) -> _Optimiser:
+        indexes = [i for i, leg in enumerate(options) if leg.model_probability >= floor - 1e-9]
+        kinds_at = len({kinds[i] for i in indexes})
+        cap = limit if kinds_at < 2 or markets else max(1, math.ceil(limit * MAX_KIND_SHARE))
+        return _Optimiser(options, kinds, indexes, target=target, low=target * ODDS_BAND_BELOW,
+                          high=target * ODDS_BAND_ABOVE, n=n, limit=limit, cap=cap)
+
+    out: list[dict] = []
+    floor_pct = f"{min_probability:.0%}"
+    if exact:
+        lowest, highest = shaped(min_probability, exact, exact, target_odds).reachable()
+        if highest < target_odds * ODDS_BAND_BELOW and highest > 1.2:
+            price = max(1.5, math.floor(highest * 0.97 * 10) / 10)
+            out.append({"label": f"{exact} games at about {price:g} odds", "changes": {"target_odds": price, "max_legs": exact}})
+        elif lowest > target_odds * ODDS_BAND_ABOVE:
+            price = math.ceil(lowest * 1.03 * 10) / 10
+            out.append({"label": f"{exact} games at about {price:g} odds", "changes": {"target_odds": price, "max_legs": exact}})
+    else:
+        # No count asked for: the best price the member's floor can reach, if it falls short.
+        _, highest = shaped(min_probability, None, ODDS_TARGET_HARD_LEGS, target_odds).reachable()
+        if 1.5 <= highest < target_odds * ODDS_BAND_BELOW:
+            price = max(1.5, math.floor(highest * 0.97 * 10) / 10)
+            out.append({"label": f"About {price:g} odds with {floor_pct}+ games", "changes": {"target_odds": price}})
+    # The price, with however many games reach it best.
+    free = shaped(min_probability, None, ODDS_TARGET_HARD_LEGS, target_odds)
+    best = free.solve()
+    if best and free.in_band(best) and (not exact or len(best) != exact):
+        out.append({"label": f"{len(best)} games at about {target_odds:g} odds ({floor_pct}+ each)",
+                    "changes": {"target_odds": target_odds, "max_legs": len(best)}})
+    # The highest lower floor that fits count and price together.
+    for floor in _FLOOR_OFFERS:
+        if floor >= min_probability - 1e-9:
+            continue
+        opt = shaped(floor, exact, exact or ODDS_TARGET_HARD_LEGS, target_odds)
+        if opt.in_band(opt.solve()):
+            what = f"{exact} games at {target_odds:g} odds" if exact else f"{target_odds:g} odds"
+            out.append({"label": f"{what} with {floor:.0%}+ games",
+                        "changes": {"target_odds": target_odds, "min_probability": floor,
+                                    **({"max_legs": exact} if exact else {})}})
+            break
+    return out[:3]
+
+
+VALUE_DEFAULT_LEGS = 6
+
+
+def select_value_legs(
+    db: Session,
+    *,
+    min_probability: float = DEFAULT_MIN_PROBABILITY,
+    max_legs: int | None = None,
+    markets: tuple[str, ...] = (),
+    leagues: tuple[str, ...] = (),
+    league: str | None = None,
+    teams: tuple[str, ...] = (),
+    avoid: frozenset[tuple[str, str | None]] = frozenset(),
+    days_ahead: int = DEFAULT_DAYS_AHEAD,
+    date_from: dt.date | None = None,
+    date_to: dt.date | None = None,
+    exclude_match_ids: frozenset[int] = frozenset(),
+    exclude_legs: frozenset[tuple[int, str]] = frozenset(),
+    user_salt: int | None = None,
+    whole_catalog: bool = False,
+) -> ConfidencePick:
+    """"Best value" with no price asked for: up to ``max_legs`` games (6 by default) whose stored price is longer
+    than our model's chance implies (chance x price >= VALUE_MIN_EDGE), likeliest first, one game per match and
+    no kind of bet more than half the slip. Priced like a price slip, so each leg shows its stored price."""
+
+    n = max_legs or VALUE_DEFAULT_LEGS
+    options = _priced_options(
+        db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, teams=teams,
+        avoid=avoid, days_ahead=days_ahead, date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids,
+        exclude_legs=exclude_legs, user_salt=user_salt, whole_catalog=whole_catalog, prefer_value=True,
+    )
+    kind_of = (lambda leg: leg.market) if markets else (lambda leg: _bet_group(leg.market))
+    kinds_available = len({kind_of(leg) for leg in options})
+    cap = n if kinds_available < 2 else max(1, math.ceil(n * MAX_KIND_SHARE))
+    chosen: list[Leg] = []
+    games: set[int] = set()
+    per_kind: Counter[str] = Counter()
+    for leg in options:
+        if len(chosen) >= n:
+            break
+        if leg.match_id in games or per_kind[kind_of(leg)] >= cap:
+            continue
+        chosen.append(leg)
+        games.add(leg.match_id)
+        per_kind[kind_of(leg)] += 1
+    probability, product = 1.0, 1.0
+    for leg in chosen:
+        probability *= leg.model_probability
+        product *= leg.decimal_odds or 1.0
+    warnings: list[str] = []
+    if not chosen:
+        warnings.append(
+            f"No game at {min_probability:.0%} or more has a stored price longer than our model's chance implies "
+            "right now. Lower the chance floor, widen the dates or leagues, or try again after the next odds update."
+        )
+    elif len(chosen) < n:
+        warnings.append(f"Only {len(chosen)} game{'s' if len(chosen) != 1 else ''} rate better than their price.")
+    if chosen:
+        warnings.append(
+            "Value means our model rates these picks better than their price does. It is our estimate, not a "
+            "promise: value picks still lose often."
+        )
+    return ConfidencePick(legs=chosen, combined_probability=probability,
+                          candidates_considered=len({leg.match_id for leg in options}),
+                          warnings=warnings, combined_odds=product if chosen else 1.0)

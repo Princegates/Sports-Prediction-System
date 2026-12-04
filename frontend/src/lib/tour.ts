@@ -196,6 +196,8 @@ export const TOUR_STEPS: TourStep[] = [
       "Try “10 safe games from the Premier League on Saturday” or “Arsenal and Chelsea games this week, double chance”. Tap an example under the box to start.",
       "Want a total price? Type “20 odds slip” (any number you like). We build it from the latest bookmaker prices we have stored, so it lands close to your number. Your betting site sets its own price when you get the code, so it can differ a little. If we don't have prices for enough games, we tell you how close we got.",
       "Leave things out: “no draws”, “no under 4.5 goals”. A chip shows what is left out. Tap it to bring it back.",
+      "If what you ask for can't all fit (say, many safe games at a high price), we show what you can have instead. Tap one to use it.",
+      "Ask for “value bets” to get only picks our model rates better than their price. That is our estimate, not a promise.",
       "Change the slip on screen: “make it safer”, “a bit riskier”, “remove Arsenal”, “only La Liga”. “Another one” gives different games.",
       "“Add 3 more games” keeps the games you have and adds three new ones.",
       "Write it your way, even with spelling mistakes, or in French, Spanish, Portuguese or Pidgin.",

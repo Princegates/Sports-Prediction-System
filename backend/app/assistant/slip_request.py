@@ -29,7 +29,9 @@ import difflib
 import json
 import logging
 import re
-from dataclasses import dataclass, field
+import threading
+import time
+from dataclasses import dataclass, field, replace as dc_replace
 from functools import lru_cache
 from types import SimpleNamespace
 
@@ -140,6 +142,10 @@ class SlipRequest:
     # "Add 3 more games": keep the games on screen and find this many new ones to put with them. Only ever with
     # intent "refine", and only when adding games is the whole change.
     add_games: int | None = None
+    # Which provider read it ("gemini", "claude", or "cache" for a repeat of a recent identical request) and how
+    # long that took -- recorded in the Activity Log so the provider order is a measured choice.
+    provider: str | None = None
+    ms: int | None = None
 
 
 def _examples() -> str:
@@ -165,6 +171,9 @@ def _examples() -> str:
 
 (current settings are on screen) "make it safer"
 {"intent":"refine","min_probability":0.85,"summary":"Raised the chance floor to 85%"}
+
+"5 value bets for the weekend" / "best value slip"
+{"intent":"build","max_legs":5,"value":true,"date_from":"<the coming Saturday>","date_to":"<the coming Sunday>","summary":"5 value picks for the weekend"}
 
 "10 games but no draws and no under 4.5"
 {"intent":"build","max_legs":10,"avoid":[{"market":"Match Result","selection":"Draw"},{"market":"Total Goals 4.5","selection":"Under 4.5"}],"summary":"10 games, leaving out draws and Under 4.5 goals"}
@@ -201,16 +210,34 @@ def _examples() -> str:
 
 
 def _system_prompt(db: Session, today: dt.date, current: dict | None = None) -> str:
+    """The whole prompt as one text (for providers without prompt caching)."""
+
+    static, dynamic = _prompt_parts(db, today, current)
+    return f"{static}\n\n{dynamic}"
+
+
+def _prompt_parts(db: Session, today: dt.date, current: dict | None = None) -> tuple[str, str]:
+    """The prompt in two parts: what never changes between requests (the rules, examples and the market and league
+    lists -- cached by Claude, so it isn't paid for in full on every request), and what does (today's date and the
+    slip on screen), which must come after it so the cached part stays byte-for-byte the same."""
+
     on_screen = (
-        f"The member's current slip settings (on screen now): {json.dumps(current, ensure_ascii=False)}"
+        f"The member's current slip settings (on screen now): {json.dumps(current, ensure_ascii=False, sort_keys=True)}"
         if current else "There is no slip on screen yet, so this is a new request (never \"refine\" or \"again\")."
     )
+    dynamic = (
+        f"Today is {today.strftime('%A')} {today.isoformat()} (UTC). Games are only available from today to "
+        f"{(today + dt.timedelta(days=MAX_DAYS_AHEAD)).isoformat()}.\n{on_screen}"
+    )
+    return _static_prompt(db), dynamic
+
+
+def _static_prompt(db: Session) -> str:
     return f"""You are the slip assistant on a football prediction platform. Members type what bet slip they want in their own words, and you turn it into settings for the slip builder. You NEVER pick matches, teams to back, scores or probabilities -- the builder does that from the platform's own data. You only read the request.
 
 Be generous and smart about how people write: typos, slang, texting short-hand, emojis, mixed or non-English languages (French, Spanish, Portuguese, Twi, Pidgin...), half-sentences, odd word order. Work out what they mean and act on it. When there is enough to build a slip, build it with sensible defaults; don't ask questions you don't need.
 
-Today is {today.strftime('%A')} {today.isoformat()} (UTC). Games are only available from today to {(today + dt.timedelta(days=MAX_DAYS_AHEAD)).isoformat()}.
-{on_screen}
+Today's date and the slip on screen (if any) are given at the very end.
 
 Reply with ONE JSON object and nothing else. Keys (omit one, or use null, when the request doesn't say):
 - "intent": "build" (a new slip), "refine" (change the slip on screen: safer, riskier, more or fewer games, another league, add or drop a team, another day...), "again" (the same settings but different games: "another one", "refresh", "new slip"), "question" (you can't build yet and ONE short question would settle it, e.g. which of several teams they mean), or "other" (not about building a slip: greetings, thanks, off-topic, or something this can't do -- answer in one friendly sentence and steer them to an example).
@@ -225,6 +252,7 @@ Reply with ONE JSON object and nothing else. Keys (omit one, or use null, when t
 - "days_ahead": integer 1-{MAX_DAYS_AHEAD}, only for a loose span from now ("this week" -> 7) when dates would be false precision.
 - "target_odds": number 1.5-1000, the TOTAL price of the whole slip they want ("20 odds slip", "20x", "odds of 50", "something that pays 10 times"). The builder then chooses as many of the likeliest games as it takes to land near it, so do NOT set "max_legs" unless they also say how many games. Never for a single game's price.
 - "avoid": a list of picks the slip must NOT use, each {{"market": <name from the market list>, "selection": <the pick's own name>}}; omit "selection" to avoid a whole market. "no under 4.5 goals" -> {{"market":"Total Goals 4.5","selection":"Under 4.5"}}; "no draws" -> {{"market":"Match Result","selection":"Draw"}}; "no corners" -> the corners markets with no selection. This is different from "markets", which only lists the bet types to include. For "refine" return the whole list that should now apply (the on-screen list plus the new ones; an empty list clears it).
+- "value": true when they want value picks: "best value", "value bets", "good odds for the chance", "where the bookies are wrong". The builder then only uses picks our model rates better than their bookmaker price. Use false on "refine" to turn it off.
 - "style": "accumulator" for a long mixed slip of many short, likely legs ("acca", "accumulator", "mixed", "many games", 12 or more games), else omit.
 - "summary": one short sentence saying what you set ("12 games from the Premier League on Saturday, goals markets"). For "refine", say what changed.
 - "ignored": short strings for anything asked that this can't do (a stake, a guaranteed win, a named player, a price for one single game). Never promise a win; every game is a model estimate.
@@ -426,6 +454,11 @@ def sanitise(raw: dict, db: Session, today: dt.date, current: dict | None = None
         else:
             criteria.pop("target_odds", None)  # "refine" with no target, or one too small to mean a slip price
 
+    if raw.get("value") is True or str(raw.get("value")).lower() == "true":
+        criteria["prefer_value"] = True
+    elif intent == "refine" and raw.get("value") is not None:
+        criteria.pop("prefer_value", None)
+
     if "avoid" in raw and isinstance(raw.get("avoid"), list):
         avoid = _clean_avoid(raw["avoid"], notes)
         if avoid:
@@ -536,6 +569,8 @@ def _clean_current(current: dict | None, db: Session, today: dt.date) -> dict:
     avoid = _clean_avoid(current.get("avoid"))
     if avoid:
         out["avoid"] = avoid
+    if current.get("prefer_value") is True:
+        out["prefer_value"] = True
     if current.get("style") == "accumulator":
         out["style"] = "accumulator"
     return out
@@ -568,7 +603,86 @@ PROVIDER_ORDERS = {
 # (assistant_agent_daily_total) still counts both together, so the day's Claude bill has one cap.
 CLAUDE_USAGE_KIND = "slip"
 SMART_MODE_USAGE_KIND = "agent"
-CLAUDE_MAX_TOKENS = 700
+CLAUDE_MAX_TOKENS = 2000  # room for low-effort thinking plus the full reply shape; only used tokens are billed
+
+
+def _nullable(schema: dict) -> dict:
+    return {"anyOf": [schema, {"type": "null"}]}
+
+
+_STRINGS = {"type": "array", "items": {"type": "string"}}
+# The shape every reply must have, enforced by Claude's structured outputs (a reply that doesn't fit can't come
+# back). Every key is present; null means "the request doesn't say" -- exactly how sanitise() reads a missing key.
+# Values are still checked by sanitise(): the schema guarantees the shape, not that a market or team is real.
+SLIP_REPLY_SCHEMA: dict = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "intent": {"type": "string", "enum": list(INTENTS)},
+        "reply": _nullable({"type": "string"}),
+        "max_legs": _nullable({"type": "integer"}),
+        "add_games": _nullable({"type": "integer"}),
+        "min_probability": _nullable({"type": "number"}),
+        "target_odds": _nullable({"type": "number"}),
+        "value": _nullable({"type": "boolean"}),
+        "markets": _nullable(_STRINGS),
+        "leagues": _nullable(_STRINGS),
+        "teams": _nullable(_STRINGS),
+        "avoid": _nullable({"type": "array", "items": {
+            "type": "object", "additionalProperties": False,
+            "properties": {"market": {"type": "string"}, "selection": _nullable({"type": "string"})},
+            "required": ["market", "selection"],
+        }}),
+        "date_from": _nullable({"type": "string"}),
+        "date_to": _nullable({"type": "string"}),
+        "days_ahead": _nullable({"type": "integer"}),
+        "style": _nullable({"type": "string", "enum": ["accumulator"]}),
+        "summary": {"type": "string"},
+        "ignored": _nullable(_STRINGS),
+    },
+    "required": ["intent", "reply", "max_legs", "add_games", "min_probability", "target_odds", "value", "markets",
+                 "leagues", "teams", "avoid", "date_from", "date_to", "days_ahead", "style", "summary", "ignored"],
+}
+
+# A repeat of a recent identical request (same words, same slip on screen, same day) is answered from memory: the
+# example chips especially are tapped by many members, and each reading costs a call.
+REQUEST_CACHE_SECONDS = 600
+REQUEST_CACHE_SIZE = 512
+_recent: dict[tuple[str, ...], tuple[float, "SlipRequest"]] = {}
+_recent_lock = threading.Lock()
+
+
+def _cache_key(db: Session, text: str, current: dict | None, today: dt.date) -> tuple[str, ...]:
+    """Same words, same slip on screen, same day -- and the same providers and models, so a settings change is
+    never answered from before it."""
+    values = app_settings.all_values(db)
+    setup = json.dumps([list(_order(db)), _claude_model(db), str(values.get("assistant_llm_model") or "")])
+    return (" ".join(text.lower().split()), json.dumps(current or {}, sort_keys=True, default=str), today.isoformat(),
+            setup)
+
+
+def _cached(key: tuple[str, ...]) -> "SlipRequest | None":
+    with _recent_lock:
+        hit = _recent.get(key)
+        if hit is None:
+            return None
+        if hit[0] < time.monotonic():
+            _recent.pop(key, None)
+            return None
+        return hit[1]
+
+
+def _remember(key: tuple[str, ...], result: "SlipRequest") -> None:
+    with _recent_lock:
+        if len(_recent) >= REQUEST_CACHE_SIZE:
+            for old in sorted(_recent, key=lambda k: _recent[k][0])[: REQUEST_CACHE_SIZE // 4]:
+                _recent.pop(old, None)
+        _recent[key] = (time.monotonic() + REQUEST_CACHE_SECONDS, result)
+
+
+def clear_request_cache() -> None:
+    with _recent_lock:
+        _recent.clear()
 DEFAULT_CLAUDE_MODEL = "claude-haiku-5-5"
 
 
@@ -647,11 +761,16 @@ def has_allowance(db: Session, user_id: int, now: dt.datetime | None = None) -> 
 
 
 def _ask_claude(
-    db: Session, system_prompt: str, text: str, user_id: int, now: dt.datetime, errors: list[str] | None = None,
-    enforce_limits: bool = True,
+    db: Session, system_prompt: str | tuple[str, str], text: str, user_id: int, now: dt.datetime,
+    errors: list[str] | None = None, enforce_limits: bool = True, *, schema: dict | None = None,
 ) -> str | None:
     """Claude's reading of the request, or ``None``. Held to the member's own Claude allowance for these requests
-    and the shared site-wide ceiling, and counted before the call is made."""
+    and the shared site-wide ceiling, and counted before the call is made.
+
+    ``system_prompt`` as (static, dynamic) caches the static part (prompt caching: the rules, examples and lists
+    cost about a tenth after the first request in five minutes). With ``schema`` the reply is constrained to that
+    JSON shape (structured outputs). Effort is low: reading a request is a light job. A model or SDK that rejects
+    any of these gets the same request without them, so an admin's model choice can never break the assistant."""
 
     from app.assistant import agent
 
@@ -670,18 +789,41 @@ def _ask_claude(
     db.commit()
     values = app_settings.all_values(db)
     model = _claude_model(db)
+    if isinstance(system_prompt, tuple):
+        static, dynamic = system_prompt
+        system: str | list[dict] = [
+            {"type": "text", "text": static, "cache_control": {"type": "ephemeral"}},
+            {"type": "text", "text": dynamic},
+        ]
+    else:
+        system = system_prompt
+    base = dict(model=model, max_tokens=CLAUDE_MAX_TOKENS, system=system, messages=[{"role": "user", "content": text}])
+    output_config: dict = {"effort": "low"}
+    if schema is not None:
+        output_config["format"] = {"type": "json_schema", "schema": schema}
+    rejected = (TypeError,) + ((agent.anthropic.BadRequestError,) if agent.anthropic is not None else ())
     try:
-        response = agent._client(values).messages.create(
-            model=model,
-            max_tokens=CLAUDE_MAX_TOKENS,
-            system=system_prompt,
-            messages=[{"role": "user", "content": text}],
-        )
+        client = agent._client(values)
+        try:
+            response = agent._create(client, **base, output_config=output_config)
+        except rejected as exc:
+            # An older model or SDK without effort / structured outputs: the same request, plainly.
+            logger.warning("slip assistant: Claude rejected output_config (%s); retrying without it", exc)
+            response = agent._create(client, **base)
     except Exception as exc:  # noqa: BLE001 -- the assistant must never take the page down
         logger.warning("slip assistant: Claude call failed (%s: %s)", type(exc).__name__, exc)
         if errors is not None:
             errors.append(f"Claude ({model}): {type(exc).__name__}: {str(exc)[:160]}")
         return None
+    if getattr(response, "stop_reason", None) == "refusal":
+        if errors is not None:
+            errors.append(f"Claude ({model}): declined the request")
+        return None
+    usage = getattr(response, "usage", None)
+    if usage is not None:
+        logger.info("slip assistant: Claude %s cache_read=%s cache_write=%s input=%s", model,
+                    getattr(usage, "cache_read_input_tokens", None), getattr(usage, "cache_creation_input_tokens", None),
+                    getattr(usage, "input_tokens", None))
     return agent._text_of(response.content) or None
 
 
@@ -713,10 +855,18 @@ def understand(
         return refuse("no AI provider is set up for the slip assistant (Settings -> AI assistant)")
     now = now or utcnow()
     current = _clean_current(current, db, now.date()) or None
-    system_prompt = _system_prompt(db, now.date(), current)
+    key = _cache_key(db, text, current, now.date())
+    # A scoring run (enforce_limits=False) always asks the model: it is measuring the model, not the cache.
+    if enforce_limits and has_allowance(db, user_id, now):
+        hit = _cached(key)
+        if hit is not None:
+            return dc_replace(hit, provider="cache", ms=0)
+    parts = _prompt_parts(db, now.date(), current)
+    system_prompt = f"{parts[0]}\n\n{parts[1]}"
     for provider in _order(db):
         if not _ready(db, provider):
             continue
+        started = time.monotonic()
         if provider == "gemini":
             if enforce_limits and not llm_quota_left(db, user_id):
                 if errors is not None:
@@ -726,10 +876,14 @@ def understand(
             db.commit()
             reply = llm.ask_json(db, system_prompt, text, errors=errors)
         else:
-            reply = _ask_claude(db, system_prompt, text, user_id, now, errors, enforce_limits)
+            reply = _ask_claude(db, parts, text, user_id, now, errors, enforce_limits, schema=SLIP_REPLY_SCHEMA)
         raw = _parse_json(reply) if reply else None
         if raw is not None:
-            return sanitise(raw, db, now.date(), current)
+            result = sanitise(raw, db, now.date(), current)
+            result.provider, result.ms = provider, int((time.monotonic() - started) * 1000)
+            if enforce_limits and result.intent in ("build", "refine", "again"):
+                _remember(key, result)
+            return result
         logger.warning("slip assistant: %s gave no usable reply (%.120s)", provider, reply or "")
         if reply and errors is not None:
             errors.append(f"{provider}: replied, but not with JSON settings: {reply[:120]!r}")

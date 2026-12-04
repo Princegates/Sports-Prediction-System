@@ -1,0 +1,88 @@
+"""One place that turns slip settings into a slip -- what POST /api/betcodes/suggest does, and what the scoring run
+(scripts/eval_slip_assistant.py) does to check the slips the assistant's settings actually produce. Both call this,
+so the slip checked is the slip a member gets.
+
+``settings`` is the shape of SuggestCriteriaIn (a dict): dates may be ``datetime.date`` or ISO strings, ``avoid`` a
+list of {"market", "selection"}, ``exclude_legs`` a list of {"match_id", "market"}.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+
+from sqlalchemy.orm import Session
+
+from app.betcode.selection import (
+    ACCUMULATOR_MARKETS,
+    AI_PICKS_LEAGUES,
+    ConfidencePick,
+    select_legs_accumulator,
+    select_legs_by_confidence,
+    select_legs_featuring_every_market,
+    select_legs_near_odds,
+    select_value_legs,
+)
+
+DEFAULT_FLOOR = 0.65
+DEFAULT_LEGS = 8
+
+
+def _date(value: object) -> dt.date | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, dt.date):
+        return value
+    try:
+        return dt.date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _get(item: object, key: str):
+    return item.get(key) if isinstance(item, dict) else getattr(item, key, None)
+
+
+def is_priced(settings: dict) -> bool:
+    return bool(settings.get("target_odds") or settings.get("prefer_value"))
+
+
+def build(db: Session, settings: dict, *, user_salt: int | None = None) -> ConfidencePick:
+    markets = tuple(settings.get("markets") or ())
+    floor = settings.get("min_probability")
+    legs = settings.get("max_legs")
+    common = dict(
+        min_probability=floor if floor is not None else DEFAULT_FLOOR,
+        max_legs=legs if legs is not None else DEFAULT_LEGS,
+        # Nothing asked for: the curated big leagues, not an accidental all-leagues search.
+        leagues=tuple(settings.get("leagues") or ()) or AI_PICKS_LEAGUES,
+        teams=tuple(settings.get("teams") or ()),
+        avoid=frozenset((_get(a, "market"), _get(a, "selection")) for a in settings.get("avoid") or ()),
+        days_ahead=settings.get("days_ahead") or 7,
+        date_from=_date(settings.get("date_from")),
+        date_to=_date(settings.get("date_to")),
+        exclude_match_ids=frozenset(settings.get("exclude_match_ids") or ()),
+        exclude_legs=frozenset((_get(l, "match_id"), _get(l, "market")) for l in settings.get("exclude_legs") or ()),
+        user_salt=user_salt,
+    )
+    if is_priced(settings):
+        odds_args = {k: v for k, v in common.items() if k != "max_legs"}
+        if legs is not None:
+            odds_args["max_legs"] = legs
+        if settings.get("target_odds"):
+            return select_legs_near_odds(
+                db, target_odds=settings["target_odds"], markets=markets, whole_catalog=not markets,
+                prefer_value=bool(settings.get("prefer_value")), **odds_args,
+            )
+        return select_value_legs(db, markets=markets, whole_catalog=not markets, **odds_args)
+    if settings.get("style") == "accumulator":
+        accumulator = {k: v for k, v in common.items() if k != "min_probability"}
+        return select_legs_accumulator(
+            db, markets=markets or ACCUMULATOR_MARKETS,
+            **({"min_probability": floor} if floor is not None else {}),
+            **accumulator,
+        )
+    if markets:
+        engine = select_legs_featuring_every_market if settings.get("feature_all_markets") else select_legs_by_confidence
+        return engine(db, markets=markets, **common)
+    # No market chosen: the whole catalog, a different kind of bet on each game, sure bets left out.
+    return select_legs_by_confidence(db, markets=(), whole_catalog=True, **common)

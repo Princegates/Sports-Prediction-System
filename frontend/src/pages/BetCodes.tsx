@@ -37,7 +37,7 @@ import { useAuth } from "../lib/AuthContext";
 import { codesLeftOf, useAIGenerationQuota } from "../lib/aiQuota";
 import { useIsMobile } from "../lib/useIsMobile";
 import { takePendingSlip } from "../lib/pendingSlip";
-import type { AdminPick, AvoidPick, BetCodePick, SlipAssistantCurrent, SlipAssistantResult, ExcludedLeg, MarketSummary, MatchSummary, PublicTeaserPick, SuggestCriteria, SuggestedLeg, SuggestedPicks } from "../types";
+import type { AdminPick, AvoidPick, SlipAlternative, BetCodePick, SlipAssistantCurrent, SlipAssistantResult, ExcludedLeg, MarketSummary, MatchSummary, PublicTeaserPick, SuggestCriteria, SuggestedLeg, SuggestedPicks } from "../types";
 import { chanceLabel } from "../lib/odds";
 import { RISK_LABELS, riskOf, systemSlipTitle } from "../lib/risk";
 import { ResultRiskNotice, SettingsRiskNotice } from "../components/RiskNotice";
@@ -137,6 +137,18 @@ const ACCURACY_OPTIONS = [
 
 // Matches the backend's own default (select_legs_by_confidence's own
 // max_legs default) so leaving this untouched keeps prior behavior.
+/** "prices from 3 hours ago" for the oldest of a slip's stored prices (stored in UTC, without a zone). */
+function ageOfPrices(times: (string | null)[]): string | null {
+  const known = times.filter((t): t is string => Boolean(t)).map((t) => new Date(/[zZ]|[+-]\d\d:\d\d$/.test(t) ? t : `${t}Z`));
+  if (known.length === 0) return null;
+  const oldest = Math.min(...known.map((d) => d.getTime()));
+  const minutes = Math.max(0, Math.round((Date.now() - oldest) / 60000));
+  if (minutes < 60) return `prices from ${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `prices from ${hours} hour${hours === 1 ? "" : "s"} ago`;
+  return `prices from ${Math.round(hours / 24)} days ago`;
+}
+
 const MAX_SLIP_GAMES = 30;
 const DEFAULT_MAX_LEGS = 8;
 const LEG_COUNT_OPTIONS = [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30];
@@ -230,6 +242,12 @@ export function BetCodes() {
   // Set by the describe-your-slip box ("20 odds slip"): build to this total price, from stored bookmaker prices.
   // Any fresh run from the form, a preset or Random takes it off again.
   const [targetOdds, setTargetOdds] = useState<number | null>(null);
+  // "Best value" (only picks our model rates better than their price), and the number of games asked for with a
+  // price or value slip -- null when the price decides. Kept apart from the form's own game count, which a price
+  // slip must not treat as a request for exactly that many.
+  const [preferValue, setPreferValue] = useState(false);
+  const [pricedLegs, setPricedLegs] = useState<number | null>(null);
+  const pricedMode = targetOdds != null || preferValue;
   const [daysAhead, setDaysAhead] = useState(7);
   // Which leagues to search -- initialized from the top bar's single-league
   // context (so this page starts scoped the same way it always has), but
@@ -376,6 +394,8 @@ export function BetCodes() {
   const editedCombinedProbability = editedLegs.reduce((acc, l) => acc * l.model_probability, 1);
   // A slip built to a target price carries each game's stored price; removing a game changes the total.
   const pricedPreview = preview?.combined_odds != null && editedLegs.every((l) => l.decimal_odds != null);
+  // How old the oldest price on the slip is, said plainly ("updated 3 hours ago").
+  const priceAge = pricedPreview ? ageOfPrices(editedLegs.map((l) => l.priced_at ?? null)) : null;
   const editedCombinedOdds = pricedPreview ? editedLegs.reduce((acc, l) => acc * (l.decimal_odds ?? 1), 1) : null;
 
   useEffect(() => {
@@ -406,10 +426,11 @@ export function BetCodes() {
 
   function criteria(overrides?: Partial<SuggestCriteria>): SuggestCriteria {
     return {
-      max_legs: maxLegs,
+      max_legs: pricedMode ? (pricedLegs ?? undefined) : maxLegs,
       markets,
       min_probability: minProbability,
       target_odds: targetOdds ?? undefined,
+      prefer_value: preferValue || undefined,
       avoid,
       leagues: selectedLeagues,
       teams,
@@ -491,10 +512,39 @@ export function BetCodes() {
     setFromExternalPicks(false);
     setLastRunWasRandom(false);
     const fresh = exclude.length === 0;
-    if (fresh) setTargetOdds(null); // a Refresh keeps the price asked for; a new Generate starts from the form
+    if (fresh) clearPriced(); // a Refresh keeps the price asked for; a new Generate starts from the form
     return runPreview(
-      () => suggestPicks(criteria({ exclude_legs: exclude, ...(fresh ? { target_odds: undefined } : {}) })),
+      () =>
+        suggestPicks(
+          criteria({
+            exclude_legs: exclude,
+            ...(fresh ? { target_odds: undefined, prefer_value: undefined, max_legs: maxLegs } : {}),
+          }),
+        ),
       fresh,
+    );
+  }
+
+  function clearPriced() {
+    setTargetOdds(null);
+    setPreferValue(false);
+    setPricedLegs(null);
+  }
+
+  // One of the choices offered when count, floor and price didn't all fit: rerun with exactly that.
+  function applyAlternative(alt: SlipAlternative) {
+    const odds = alt.changes.target_odds ?? targetOdds;
+    const legs = alt.changes.max_legs ?? pricedLegs;
+    const floor = alt.changes.min_probability ?? minProbability;
+    setTargetOdds(odds);
+    setPricedLegs(legs);
+    setMinProbability(floor);
+    setFromExternalPicks(false);
+    setLastRunWasRandom(false);
+    return runPreview(
+      () => suggestPicks(criteria({ target_odds: odds ?? undefined, max_legs: legs ?? undefined, min_probability: floor })),
+      true,
+      "preset",
     );
   }
 
@@ -516,7 +566,7 @@ export function BetCodes() {
     setMarkets(presetMarkets);
     setFeatureAllMarkets(false);
     setActiveRisk(risk);
-    setTargetOdds(null);
+    clearPriced();
     setFromExternalPicks(false);
     setLastRunWasRandom(false);
     return runPreview(
@@ -524,6 +574,7 @@ export function BetCodes() {
         suggestPicks(
           criteria({
             target_odds: undefined,
+            prefer_value: undefined,
             max_legs: presetLegs, min_probability: presetFloor, markets: presetMarkets,
             feature_all_markets: false, exclude_legs: exclude, style: p.style,
           }),
@@ -550,6 +601,8 @@ export function BetCodes() {
     const refine = result.intent === "refine";
     const accumulator = c.style === "accumulator";
     const odds = c.target_odds ?? null;
+    const value = Boolean(c.prefer_value);
+    const priced = odds != null || value;
     // A price target decides how many games it takes: only a number of games the member also gave is a limit.
     const legs = c.max_legs ?? (accumulator ? RISK_PRESETS.mixed.maxLegs : DEFAULT_MAX_LEGS);
     const floor = c.min_probability ?? (accumulator ? RISK_PRESETS.mixed.minProbability : 0.65);
@@ -572,13 +625,16 @@ export function BetCodes() {
     // The span is only honoured while the date controls stay as set here (see dayKey).
     setAssistantRange(span ? { ...span, key: `${oneDay ?? ""}|${days}` } : null);
     setTargetOdds(odds);
-    setActiveRisk(accumulator && !odds ? "mixed" : null);
+    setPreferValue(value);
+    setPricedLegs(priced ? (c.max_legs ?? null) : null);
+    setActiveRisk(accumulator && !priced ? "mixed" : null);
     setFromExternalPicks(false);
     setLastRunWasRandom(false);
     return runPreview(
       () =>
         suggestPicks({
-          max_legs: odds && c.max_legs == null ? undefined : legs, target_odds: odds,
+          max_legs: priced && c.max_legs == null ? undefined : legs, target_odds: odds,
+          prefer_value: value || undefined,
           min_probability: floor, markets: c.markets, leagues, teams: c.teams, avoid: toAvoid,
           days_ahead: days, date_from: span ? span.from : oneDay, date_to: span ? span.to : oneDay,
           feature_all_markets: false, style: accumulator ? "accumulator" : undefined,
@@ -598,13 +654,14 @@ export function BetCodes() {
       return Promise.resolve();
     }
     const want = Math.min(n, room);
-    setTargetOdds(null);
+    clearPriced();
     setFromExternalPicks(false);
     return runPreview(
       async () => {
         const found = await suggestPicks(
           criteria({
-            max_legs: want, target_odds: undefined, exclude_match_ids: keep.map((l) => l.match_id), exclude_legs: [],
+            max_legs: want, target_odds: undefined, prefer_value: undefined,
+            exclude_match_ids: keep.map((l) => l.match_id), exclude_legs: [],
           }),
         );
         const legs = [...keep, ...found.legs];
@@ -629,9 +686,10 @@ export function BetCodes() {
   // What is on screen now, sent with a follow-up so "make it safer" or "drop Arsenal" changes this slip.
   function currentSettings(): SlipAssistantCurrent {
     return {
-      max_legs: maxLegs,
+      max_legs: pricedMode ? pricedLegs : maxLegs,
       min_probability: minProbability,
       target_odds: targetOdds,
+      prefer_value: preferValue,
       avoid,
       markets,
       leagues: selectedLeagues,
@@ -648,7 +706,7 @@ export function BetCodes() {
   // `exclude`: see handlePreview above.
   function runRandomSlip(exclude: ExcludedLeg[] = []) {
     setActiveRisk(null);
-    setTargetOdds(null);
+    clearPriced();
     setFromExternalPicks(false);
     setLastRunWasRandom(true);
     return runPreview(
@@ -1250,8 +1308,15 @@ export function BetCodes() {
             <p className="setting-note" style={{ marginBottom: 12 }}>
               <strong>About {editedCombinedOdds.toFixed(2)} odds</strong>
               {targetOdds ? ` (you asked for ${targetOdds})` : ""}, counted from the latest bookmaker prices we have
-              stored for each game. Your betting site sets its own price when the code is made, so it can differ a
-              little.
+              stored for each game{priceAge ? ` (${priceAge})` : ""}. Your betting site sets its own price when the
+              code is made, so it can differ a little.
+              {preferValue && (
+                <>
+                  {" "}
+                  <strong>Value picks:</strong> our model rates each one better than its price. That is our estimate,
+                  not a promise.
+                </>
+              )}
             </p>
           )}
           <ResultRiskNotice legCount={editedLegs.length} probability={editedCombinedProbability} />
@@ -1381,6 +1446,23 @@ export function BetCodes() {
               {w}
             </p>
           ))}
+
+          {(preview.alternatives?.length ?? 0) > 0 && (
+            <div className="filter-bar" style={{ marginTop: 12 }} aria-label="What you can have instead">
+              <span className="meta">You can have instead:</span>
+              {preview.alternatives!.map((alt) => (
+                <button
+                  key={alt.label}
+                  type="button"
+                  className="filter-chip"
+                  disabled={previewing}
+                  onClick={() => void applyAlternative(alt)}
+                >
+                  {alt.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           {editedLegs.length > 0 && (
             <div style={{ marginTop: 14, display: "flex", gap: 10, flexWrap: "wrap" }}>

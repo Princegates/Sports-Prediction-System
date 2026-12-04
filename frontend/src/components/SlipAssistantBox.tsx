@@ -18,6 +18,7 @@ const EXAMPLES = [
   "Bundesliga tonight, nothing too risky",
   "Likely games from the big leagues, no under 4.5 goals",
   "5 risky games, big reward",
+  "5 value bets for the weekend",
   "Ligue 1 this weekend, 8 games",
 ];
 const EXAMPLES_SHOWN = 6;

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import functools
 import re
 from dataclasses import dataclass, field
 
@@ -537,6 +538,71 @@ _DOUBLE_CHANCE_MARKET_NAMES = {"double chance"}
 _DOUBLE_CHANCE_SELECTIONS = {"home/draw": "Home/Draw", "home/away": "Home/Away", "draw/away": "Draw/Away"}
 
 
+# More markets, each confirmed against a live /odds response (probe-odds workflow, EPL fixtures, December 2026):
+# the provider's bet name -> our market name (a "{line}" in it takes the value's line), and how its values read.
+#   line:   "Over 1.5" / "Under 1.5"            result: "Home" / "Draw" / "Away"
+#   yes_no: "Yes" / "No"                         odd_even: "Odd" / "Even"
+#   double: "Home/Draw" / "Home/Away" / "Draw/Away"   htft: "Home/Draw" (half time / full time)
+_MORE_MARKETS: dict[str, tuple[str, str]] = {
+    "first half winner": ("HT Result", "result"),
+    "second half winner": ("2H Result", "result"),
+    "goals over/under first half": ("HT Total Goals {line}", "line"),
+    "goals over/under - second half": ("2H Total Goals {line}", "line"),
+    "total - home": ("Home Goals {line}", "line"),
+    "total - away": ("Away Goals {line}", "line"),
+    "corners over under": ("Total Corners {line}", "line"),
+    "odd/even": ("Total Goals Odd/Even", "odd_even"),
+    "clean sheet - home": ("Home Clean Sheet", "yes_no"),
+    "clean sheet - away": ("Away Clean Sheet", "yes_no"),
+    "win to nil - home": ("Home Win To Nil", "yes_no"),
+    "win to nil - away": ("Away Win To Nil", "yes_no"),
+    "both teams score - first half": ("HT Both Teams To Score", "yes_no"),
+    "double chance - first half": ("HT Double Chance", "double"),
+    "ht/ft double": ("HT/FT", "htft"),
+}
+_HALF_RESULT = {"home": "Home", "draw": "Draw", "away": "Away"}
+_HTFT_SIDE = {"home": "1", "draw": "X", "away": "2"}
+
+
+@functools.lru_cache(maxsize=1)
+def _known_picks() -> dict[str, frozenset[str]]:
+    """Every (market -> selections) this project prices, so a provider value that doesn't land on one exactly --
+    a whole-number line like "Over 1", a corners line we don't model -- is dropped instead of stored."""
+    from app.assistant.slip_request import selections_by_market
+
+    return {market: frozenset(selections) for market, selections in selections_by_market().items()}
+
+
+def _parse_more(name: str, value: str) -> tuple[str, str] | None:
+    spec = _MORE_MARKETS.get(name)
+    if spec is None:
+        return None
+    market, shape = spec
+    v = value.lower()
+    selection = None
+    if shape == "line":
+        match = _GOALS_LINE_PATTERN.match(value)
+        if not match:
+            return None
+        direction, line = match.group(1).capitalize(), match.group(2)
+        market, selection = market.format(line=line), f"{direction} {line}"
+    elif shape == "result":
+        selection = _HALF_RESULT.get(v)
+    elif shape == "yes_no":
+        selection = {"yes": "Yes", "no": "No"}.get(v)
+    elif shape == "odd_even":
+        selection = {"odd": "Odd", "even": "Even"}.get(v)
+    elif shape == "double":
+        selection = _DOUBLE_CHANCE_SELECTIONS.get(v)
+    elif shape == "htft":
+        halves = v.split("/")
+        if len(halves) == 2 and all(h in _HTFT_SIDE for h in halves):
+            selection = f"{_HTFT_SIDE[halves[0]]}/{_HTFT_SIDE[halves[1]]}"
+    if not selection or selection not in _known_picks().get(market, frozenset()):
+        return None
+    return market, selection
+
+
 def _parse_bet(bet_name: str, value_text) -> tuple[str, str] | None:
     """One bookmaker value -> (our market name, our selection name), or None
     for a bet this project does not price. Isolated in one place so another
@@ -583,7 +649,7 @@ def _parse_bet(bet_name: str, value_text) -> tuple[str, str] | None:
         selection = _DOUBLE_CHANCE_SELECTIONS.get(value.lower())
         return ("Double Chance", selection) if selection else None
 
-    return None
+    return _parse_more(name, value)
 
 
 def import_odds(
@@ -629,14 +695,22 @@ def import_odds(
         if match is None:
             continue
 
+        # The newer markets (_MORE_MARKETS) keep one quote per pick per fixture -- the first bookmaker's -- which
+        # is all a price slip needs, instead of one per bookmaker: about ten times fewer rows for them.
+        one_quote: set[tuple[str, str]] = set()
         for bookmaker in row.get("bookmakers") or []:
             book_name = bookmaker.get("name") or "unknown"
             for bet in bookmaker.get("bets") or []:
+                newer = (bet.get("name") or "").strip().lower() in _MORE_MARKETS
                 for value in bet.get("values") or []:
                     parsed = _parse_bet(bet.get("name") or "", value.get("value"))
                     if parsed is None:
                         continue
                     market, selection = parsed
+                    if newer:
+                        if (market, selection) in one_quote:
+                            continue
+                        one_quote.add((market, selection))
                     try:
                         price = float(value.get("odd"))
                     except (TypeError, ValueError):

@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { fetchAdminUsers, fetchAuditLog } from "../api";
 import type { AdminUser, AuditLogEntry } from "../types";
 import { ErrorState } from "../components/ErrorState";
+import { SlipAssistantReport } from "../components/SlipAssistantReport";
 
 export const ACTION_LABELS: Record<string, string> = {
   "account.registered": "registered",
@@ -79,7 +80,9 @@ function describe(entry: AuditLogEntry): string | null {
     case "ai_generation.random":
       return `${s(d.legs) ?? 0} games`;
     case "slip_assistant.request":
-      return d.understood ? `understood: ${s(d.summary) ?? "--"}` : "couldn't be read";
+      return d.understood
+        ? `understood: ${s(d.summary) ?? "--"}${d.provider ? ` · read by ${s(d.provider)}${typeof d.ms === "number" && d.provider !== "cache" ? ` in ${(d.ms / 1000).toFixed(1)}s` : ""}` : ""}`
+        : "couldn't be read";
     case "pick.explained":
       return `${s(d.market) ?? "?"}: ${s(d.selection) ?? "?"} (match ${s(d.match_id) ?? "?"}, ${d.source === "ai" ? "AI-written" : "built-in"})`;
     case "chat.asked":
@@ -202,6 +205,8 @@ export function ActivityLog() {
           admin action. It records what was done, not what was typed. Pick a member to see their whole trail.
         </span>
       </div>
+
+      <SlipAssistantReport />
 
       <div className="filter-bar" style={{ marginBottom: 12 }} role="tablist" aria-label="Kind of activity">
         {CATEGORIES.map((c) => (

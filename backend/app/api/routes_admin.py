@@ -154,6 +154,15 @@ def list_users(status: str | None = None, db: Session = Depends(get_db)) -> list
     return [admin_user_to_schema(u, db) for u in users]
 
 
+@router.get("/slip-assistant/report")
+def slip_assistant_report(days: int = 30, db: Session = Depends(get_db)) -> dict:
+    """How the slip assistant is doing, from what members do (see app.slip_report). Super admin only."""
+
+    from app import slip_report
+
+    return slip_report.report(db, days=max(1, min(days, 365)))
+
+
 @router.get("/audit-log", response_model=AuditLogPageOut)
 def audit_log(
     limit: int = 50,

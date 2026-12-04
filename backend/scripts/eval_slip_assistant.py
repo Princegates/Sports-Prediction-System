@@ -28,6 +28,7 @@ import argparse
 from sqlalchemy import select
 
 from app.assistant import slip_eval, slip_request
+from app.betcode import slip_builder
 from app.assistant.slip_eval_cases import CASES
 from app.db.migrate import init_db
 from app.db.models import User
@@ -57,6 +58,7 @@ def main() -> None:
         cases = [c for c in CASES if not args.only or args.only.lower() in (c.text + " " + c.note).lower()]
         today = utcnow().date()
         results = []
+        slips = {"kept": 0, "broke": 0, "empty": 0}
         for i, case in enumerate(cases, 1):
             why: list[str] = []
             got = slip_request.understand(
@@ -73,13 +75,34 @@ def main() -> None:
                     print(f"          got: intent={got.intent} {got.criteria} reply={got.reply!r}")
                 if got is None:
                     print(f"          the model gave nothing usable: {' | '.join(why) or 'unknown'}")
+            # Then build the slip those settings produce, exactly as the page would, and check it keeps to them.
+            if got is not None and got.intent in ("build", "refine") and not got.add_games:
+                pick = slip_builder.build(db, got.criteria)
+                broken = slip_eval.check_slip(got.criteria, pick)
+                if not pick.legs:
+                    slips["empty"] += 1
+                    print("          slip: none (no games fit these settings right now)")
+                elif broken:
+                    slips["broke"] += 1
+                    print(f"          slip: {len(pick.legs)} games, BREAKS the request:")
+                    for problem in broken:
+                        print(f"            - {problem}")
+                else:
+                    slips["kept"] += 1
+                    if args.verbose:
+                        odds = f", {pick.combined_odds:.2f} odds" if pick.combined_odds else ""
+                        print(f"          slip: {len(pick.legs)} games{odds}, keeps to the request")
 
         scored = [r for r in results if r.status != "skip"]
         passed = sum(1 for r in scored if r.status == "pass")
         score = passed / len(scored) if scored else 0.0
         print(f"\nRead correctly: {passed} of {len(scored)} ({score:.0%}); {len(results) - len(scored)} skipped "
               "(a team or league the database doesn't have).")
-        if score < args.min_pass:
+        built = slips["kept"] + slips["broke"]
+        print(f"Slips built from those settings: {built}; keep to the request: {slips['kept']} of {built}"
+              + (f" ({slips['kept'] / built:.0%})" if built else "")
+              + f"; {slips['empty']} empty (no games fit right now).")
+        if score < args.min_pass or slips["broke"]:
             raise SystemExit(1)
     finally:
         db.close()

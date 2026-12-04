@@ -194,10 +194,13 @@ def _fake_claude(monkeypatch, reply='{"max_legs": 7}'):
 
     class FakeMessages:
         def create(self, **kw):
+            kw.pop("betas", None)
+            kw.pop("fallbacks", None)  # Sonnet 5.5 / Opus 5.5 go through the beta endpoint with refusal fallbacks
             sent.update(kw)
             return SimpleNamespace(content=[SimpleNamespace(type="text", text=reply)])
 
-    monkeypatch.setattr(agent, "_client", lambda values: SimpleNamespace(messages=FakeMessages()))
+    fake = FakeMessages()
+    monkeypatch.setattr(agent, "_client", lambda values: SimpleNamespace(messages=fake, beta=SimpleNamespace(messages=fake)))
     return sent
 
 
@@ -207,7 +210,8 @@ def test_claude_works_with_just_a_key_without_turning_on_gudas_smart_mode(db_ses
     assert slip_request.is_available(db_session)
     out = slip_request.understand(db_session, "seven games", user_id=auth_user.id)
     assert out.criteria == {"max_legs": 7}
-    assert sent["messages"] == [{"role": "user", "content": "seven games"}] and "Market names" in sent["system"]
+    system_text = "".join(b["text"] for b in sent["system"]) if isinstance(sent["system"], list) else sent["system"]
+    assert sent["messages"] == [{"role": "user", "content": "seven games"}] and "Market names" in system_text
     # Counted under its own kind, not Guda's smart-mode counter.
     assert db_session.query(AssistantUsage).filter_by(user_id=auth_user.id, kind="slip").count() == 1
     assert db_session.query(AssistantUsage).filter_by(kind="agent").count() == 0
@@ -450,3 +454,90 @@ def test_a_scoring_run_skips_the_per_member_limits_but_still_counts_and_keeps_th
     why: list[str] = []
     assert slip_request.understand(db_session, "x", user_id=auth_user.id, enforce_limits=False, errors=why) is None
     assert any("site-wide daily ceiling" in w for w in why)
+
+
+# --- the Claude call: schema, caching, fallbacks, and the request cache ---------------------------------------------
+
+
+def test_claude_gets_a_fixed_reply_shape_low_effort_and_a_cacheable_prompt(db_session, auth_user, monkeypatch):
+    _only_a_key(db_session)
+    sent = _fake_claude(monkeypatch)
+    now = utcnow()
+    slip_request.understand(db_session, "seven games", user_id=auth_user.id, now=now)
+    assert sent["output_config"]["effort"] == "low"
+    assert sent["output_config"]["format"] == {"type": "json_schema", "schema": slip_request.SLIP_REPLY_SCHEMA}
+    static, dynamic = sent["system"]
+    assert static["cache_control"] == {"type": "ephemeral"} and "Market names" in static["text"]
+    # Nothing that changes between requests sits in the cached part, so it stays byte-for-byte the same.
+    assert now.date().isoformat() not in static["text"] and now.date().isoformat() in dynamic["text"]
+    assert "cache_control" not in dynamic
+
+
+def test_the_reply_schema_covers_every_key_the_reader_uses():
+    schema = slip_request.SLIP_REPLY_SCHEMA
+    assert set(schema["required"]) == set(schema["properties"])
+    for key in ("intent", "max_legs", "add_games", "min_probability", "target_odds", "value", "markets", "leagues",
+                "teams", "avoid", "date_from", "date_to", "days_ahead", "style", "summary", "reply", "ignored"):
+        assert key in schema["properties"], key
+
+
+def test_a_reply_in_the_schema_shape_reads_the_same_as_before(db_session):
+    full = {k: None for k in slip_request.SLIP_REPLY_SCHEMA["required"]}
+    full.update({"intent": "build", "max_legs": 6, "summary": "six games"})
+    out = slip_request.sanitise(full, db_session, TODAY)
+    assert out.criteria == {"max_legs": 6} and out.intent == "build"
+
+
+def test_a_model_or_sdk_without_the_new_options_gets_the_plain_request(db_session, auth_user, monkeypatch):
+    from types import SimpleNamespace
+    from app.assistant import agent
+
+    _only_a_key(db_session)
+    calls = []
+
+    class Picky:
+        def create(self, **kw):
+            calls.append(sorted(kw))
+            if "output_config" in kw:
+                raise TypeError("unexpected keyword argument 'output_config'")
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text='{"max_legs": 4}')], stop_reason="end_turn")
+
+    picky = Picky()
+    monkeypatch.setattr(agent, "_client", lambda values: SimpleNamespace(messages=picky, beta=SimpleNamespace(messages=picky)))
+    out = slip_request.understand(db_session, "four", user_id=auth_user.id)
+    assert out is not None and out.criteria == {"max_legs": 4}
+    assert len(calls) == 2 and "output_config" in calls[0] and "output_config" not in calls[1]
+
+
+def test_a_declined_request_is_named_not_parsed(db_session, auth_user, monkeypatch):
+    from types import SimpleNamespace
+    from app.assistant import agent
+
+    _only_a_key(db_session)
+
+    class Declines:
+        def create(self, **kw):
+            return SimpleNamespace(content=[], stop_reason="refusal")
+
+    d = Declines()
+    monkeypatch.setattr(agent, "_client", lambda values: SimpleNamespace(messages=d, beta=SimpleNamespace(messages=d)))
+    why: list[str] = []
+    assert slip_request.understand(db_session, "x", user_id=auth_user.id, errors=why) is None
+    assert any("declined" in w for w in why)
+
+
+def test_a_repeat_of_a_recent_identical_request_is_answered_from_memory(db_session, auth_user, monkeypatch):
+    _only_a_key(db_session)
+    sent = _fake_claude(monkeypatch, reply='{"intent": "build", "max_legs": 7}')
+    first = slip_request.understand(db_session, "Seven  games", user_id=auth_user.id)
+    assert first.provider == "claude" and first.ms is not None
+    used = db_session.query(AssistantUsage).filter_by(user_id=auth_user.id, kind="slip").count()
+    sent.clear()
+    again = slip_request.understand(db_session, "seven games", user_id=auth_user.id)  # case and spacing differ
+    assert again.provider == "cache" and again.criteria == first.criteria and sent == {}
+    assert db_session.query(AssistantUsage).filter_by(user_id=auth_user.id, kind="slip").count() == used
+    # A different slip on screen, or a different model, is never answered from before.
+    other = slip_request.understand(db_session, "seven games", user_id=auth_user.id, current={"max_legs": 3})
+    assert other.provider == "claude"
+    app_settings.set_values(db_session, {"slip_assistant_claude_model": "claude-opus-5-5"})
+    assert slip_request.understand(db_session, "seven games", user_id=auth_user.id).provider == "claude"

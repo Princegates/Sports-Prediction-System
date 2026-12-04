@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import math
 from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
@@ -90,6 +91,8 @@ def check(case: Case, got: slip_request.SlipRequest | None, db: Session, today: 
             problems.append(f"not avoiding {market}: {selection}")
     if "add" in e and got.add_games != e["add"]:
         problems.append(f"add_games {got.add_games}, expected {e['add']}")
+    if "value" in e and bool(c.get("prefer_value")) != e["value"]:
+        problems.append(f"value {bool(c.get('prefer_value'))}, expected {e['value']}")
     if "odds" in e and c.get("target_odds") != e["odds"]:
         problems.append(f"target_odds {c.get('target_odds')}, expected {e['odds']}")
     if "style" in e and c.get("style") != e["style"]:
@@ -114,3 +117,72 @@ def check(case: Case, got: slip_request.SlipRequest | None, db: Session, today: 
     if e.get("ignored") and not any(n.startswith("Can't do") for n in got.notes):
         problems.append("expected a note that something can't be done")
     return Outcome("fail" if problems else "pass", problems)
+
+
+# --- checking the slip that the settings actually build ------------------------------------------------------------
+
+def check_slip(settings: dict, pick) -> list[str]:
+    """Every way the built slip breaks what the settings asked for (empty when it keeps to all of it). An empty slip
+    isn't judged here -- that's the data (no games fit), not the builder; callers count it separately. A price that
+    can't be reached only passes when the slip says so in a warning (an honest miss, not a silent one)."""
+
+    from app.betcode.selection import (
+        MAX_KIND_SHARE, ODDS_BAND_ABOVE, ODDS_BAND_BELOW, _bet_group,
+    )
+    from app.betcode.slip_builder import DEFAULT_LEGS, is_priced
+
+    legs = list(pick.legs)
+    if not legs:
+        return []
+    problems: list[str] = []
+    priced = is_priced(settings)
+    count = settings.get("max_legs")
+    if priced and count and settings.get("target_odds") and len(legs) != count and not pick.warnings:
+        problems.append(f"{len(legs)} games, asked for exactly {count}, with no warning")
+    limit = count if count else (30 if priced else DEFAULT_LEGS)
+    if len(legs) > limit:
+        problems.append(f"{len(legs)} games, more than the {limit} allowed")
+    floor = settings.get("min_probability")
+    if floor is not None:
+        weak = [l for l in legs if l.model_probability < floor - 1e-6]
+        if weak:
+            problems.append(f"{len(weak)} game(s) below the {floor:.0%} floor")
+    if len({l.match_id for l in legs}) != len(legs):
+        problems.append("two legs from the same match")
+    if settings.get("leagues"):
+        outside = {l.league for l in legs} - set(settings["leagues"])
+        if outside:
+            problems.append(f"games from leagues not asked for: {sorted(outside)}")
+    if settings.get("teams"):
+        wanted = set(settings["teams"])
+        stray = [l for l in legs if l.home_team not in wanted and l.away_team not in wanted]
+        if stray:
+            problems.append(f"{len(stray)} game(s) without any of the teams asked for")
+    if settings.get("markets"):
+        stray_m = {l.market for l in legs} - set(settings["markets"])
+        if stray_m:
+            problems.append(f"bet types not asked for: {sorted(stray_m)}")
+    for a in settings.get("avoid") or []:
+        market, selection = a.get("market"), a.get("selection")
+        if any(l.market == market and (selection is None or l.selection == selection) for l in legs):
+            problems.append(f"uses {market}{': ' + selection if selection else ''}, which was to be left out")
+    for key, test in (("date_from", lambda d, v: d >= v), ("date_to", lambda d, v: d <= v)):
+        value = settings.get(key)
+        if value:
+            day = dt.date.fromisoformat(str(value)[:10])
+            if any(not test(l.kickoff.date(), day) for l in legs):
+                problems.append(f"games outside the dates asked for ({key} {day})")
+    if settings.get("target_odds"):
+        target = float(settings["target_odds"])
+        odds = pick.combined_odds or 0
+        if not target * ODDS_BAND_BELOW <= odds <= target * ODDS_BAND_ABOVE and not pick.warnings:
+            problems.append(f"{odds:.2f} odds for a {target:g} target, with no warning")
+    if not settings.get("markets") and len(legs) >= 2:
+        kinds = [_bet_group(l.market) for l in legs]
+        if len(set(kinds)) >= 2:
+            top = max(kinds.count(k) for k in set(kinds))
+            if priced and top > max(1, math.ceil(len(legs) * MAX_KIND_SHARE)):
+                problems.append(f"one kind of bet is {top} of {len(legs)} games")
+            if not priced and settings.get("style") != "accumulator" and top > 1:
+                problems.append(f"one kind of bet is used {top} times (each game should differ)")
+    return problems

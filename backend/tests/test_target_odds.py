@@ -173,3 +173,114 @@ def test_a_follow_up_keeps_or_changes_the_price_on_screen(db_session):
     assert kept.criteria["target_odds"] == 20 and kept.criteria["min_probability"] == 0.8
     assert _read({"intent": "refine", "target_odds": 10}, db_session, on_screen).criteria["target_odds"] == 10
     assert "20 odds" in slip_request._system_prompt(db_session, TODAY) and "target_odds" in slip_request._system_prompt(db_session, TODAY)
+
+
+# --- the optimiser itself --------------------------------------------------------------------------------------
+
+
+def _legs(spec):
+    """Leg objects straight from (match_id, market, probability, price) -- no database needed."""
+    from app.betcode.selection import Leg
+
+    return [Leg(match_id=m, league=LEAGUE, home_team=f"H{m}", away_team=f"A{m}", kickoff=BASE, market=mk,
+                selection="x", model_probability=p, decimal_odds=o, priced_by="B") for m, mk, p, o in spec]
+
+
+def _brute_best(options, n, low, high):
+    import itertools, math
+
+    best = None
+    for combo in itertools.combinations(range(len(options)), n):
+        if len({options[i].match_id for i in combo}) < n:
+            continue
+        odds = math.prod(options[i].decimal_odds for i in combo)
+        if low <= odds <= high:
+            chance = math.prod(options[i].model_probability for i in combo)
+            if best is None or chance > best[0]:
+                best = (chance, set(combo))
+    return best
+
+
+@pytest.mark.parametrize("target", [3.0, 6.0, 12.0])
+def test_the_optimiser_finds_the_likeliest_slip_that_fits(target):
+    import math
+    from app.betcode.selection import _Optimiser
+
+    spec = []
+    for m in range(8):  # two bets per game: a shorter likely one and a longer less likely one
+        spec.append((m, "Match Result", 0.80 - 0.03 * m, round(1.18 + 0.04 * m, 2)))
+        spec.append((m, "Both Teams To Score", 0.55 - 0.02 * m, round(1.7 + 0.1 * m, 2)))
+    options = _legs(spec)
+    low, high = target * 0.92, target * 1.15
+    opt = _Optimiser(options, ["k"] * len(options), list(range(len(options))), target=target, low=low, high=high,
+                     n=4, limit=4, cap=4)
+    chosen = opt.solve()
+    best = _brute_best(options, 4, low, high)
+    assert best is not None and opt.in_band(chosen)
+    found = math.prod(options[i].model_probability for i in chosen)
+    assert found >= best[0] * 0.98  # within 2% of the true best (in practice the same slip)
+
+
+def test_a_count_with_likely_but_long_prices_is_brought_down_to_the_target():
+    """The likeliest games happen to be the longest-priced: the optimiser must lean toward shorter prices."""
+    from app.betcode.selection import _Optimiser
+
+    # Four of the likeliest would be 2.5^4 = 39 odds; two of each kind make 2.5^2 x 1.4^2 = 12.25, inside 12's band.
+    spec = [(m, "Match Result", 0.9, 2.5) for m in range(6)] + [(m + 10, "Total Goals 1.5", 0.7, 1.4) for m in range(6)]
+    options = _legs(spec)
+    opt = _Optimiser(options, ["k"] * len(options), list(range(len(options))), target=12.0, low=12 * 0.92,
+                     high=12 * 1.15, n=4, limit=4, cap=4)
+    chosen = opt.solve()
+    assert len(chosen) == 4 and opt.in_band(chosen)
+
+
+def test_alternatives_say_what_can_be_had(db_session, priced):
+    # Five games can't reach 50 at these prices: the same five at the price they can reach, or 50 with more games.
+    pick = _near(db_session, 50, max_legs=5)
+    labels = [a["label"] for a in pick.alternatives]
+    changes = [a["changes"] for a in pick.alternatives]
+    assert any(c.get("max_legs") == 5 and c["target_odds"] < 50 for c in changes), labels
+    assert any(c.get("target_odds") == 50 and c.get("max_legs", 0) > 5 for c in changes), labels
+    # A slip that fits needs no alternatives.
+    assert _near(db_session, 10).alternatives == []
+
+
+# --- value mode, price age, and alternatives through the API -------------------------------------------------------
+
+
+def test_value_mode_uses_only_picks_our_model_rates_better_than_their_price(db_session):
+    from app.betcode.selection import select_value_legs
+
+    # Chance x price: 0.80 x 1.40 = 1.12 (value) vs 0.80 x 1.10 = 0.88 (not).
+    for i in range(4):
+        _match(db_session, i, home=0.8, price=1.40)
+    for i in range(4, 8):
+        _match(db_session, i, home=0.8, price=1.10)
+    pick = select_value_legs(db_session, min_probability=0.5, markets=("Match Result",), max_legs=6)
+    assert len(pick.legs) == 4 and all(leg.decimal_odds == 1.40 for leg in pick.legs)
+    assert any("not a promise" in w for w in pick.warnings)
+    # The same with a price target: only value picks are candidates.
+    near = select_legs_near_odds(db_session, target_odds=2.0, min_probability=0.5, markets=("Match Result",),
+                                 prefer_value=True)
+    assert near.legs and all(leg.decimal_odds == 1.40 for leg in near.legs)
+
+
+def test_the_route_gives_prices_their_age_and_offers_alternatives(db_session, priced, auth_headers):
+    client = TestClient(app)
+    body = {"target_odds": 50, "max_legs": 5, "min_probability": 0.5, "markets": ["Match Result"], "leagues": [LEAGUE]}
+    out = client.post("/api/betcodes/suggest", json=body, headers=auth_headers).json()
+    assert out["legs"] and all(leg["priced_at"] for leg in out["legs"])
+    assert out["alternatives"] and all(a["label"] and a["changes"] for a in out["alternatives"])
+    value = client.post("/api/betcodes/suggest", json={"prefer_value": True, "min_probability": 0.5, "max_legs": 3,
+                                                        "markets": ["Match Result"], "leagues": [LEAGUE]},
+                        headers=auth_headers)
+    assert value.status_code == 200 and "combined_odds" in value.json()
+
+
+def test_the_assistant_reads_value_requests(db_session):
+    on = _read({"intent": "build", "value": True, "max_legs": 5}, db_session)
+    assert on.criteria["prefer_value"] is True and on.criteria["max_legs"] == 5
+    off = _read({"intent": "refine", "value": False}, db_session, {"max_legs": 5, "prefer_value": True})
+    assert "prefer_value" not in off.criteria
+    kept = _read({"intent": "refine", "min_probability": 0.8}, db_session, {"max_legs": 5, "prefer_value": True})
+    assert kept.criteria["prefer_value"] is True
