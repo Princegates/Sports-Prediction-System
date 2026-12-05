@@ -26,9 +26,9 @@ def plenty(db_session):
     favourites (Low band), 36 moderate ones (High band: Match Result 0.62),
     6 open ones."""
 
-    add_matches(db_session, 12, 0.75, 0.15, 0.10)
-    add_matches(db_session, 36, 0.62, 0.22, 0.16, start=100)
-    add_matches(db_session, 6, 0.45, 0.28, 0.27, start=200)
+    add_matches(db_session, 12, 0.75, 0.15, 0.10, full_catalog=True)
+    add_matches(db_session, 36, 0.62, 0.22, 0.16, start=100, full_catalog=True)
+    add_matches(db_session, 6, 0.45, 0.28, 0.27, start=200, full_catalog=True)
 
 
 def rows(db):
@@ -160,7 +160,7 @@ def test_a_tier_that_cannot_be_filled_keeps_its_previous_slip(db_session, plenty
 
 
 def test_with_too_few_matches_nothing_is_published_at_all(db_session):
-    add_matches(db_session, 4, 0.75, 0.15, 0.10)
+    add_matches(db_session, 4, 0.75, 0.15, 0.10, full_catalog=True)
 
     lines = generate_daily(db_session)
     db_session.commit()
@@ -172,7 +172,7 @@ def test_with_too_few_matches_nothing_is_published_at_all(db_session):
 def test_a_quiet_stretch_widens_the_window_until_there_are_enough_matches(db_session):
     """Nothing in the next day or two, but plenty three days out."""
 
-    matches = add_matches(db_session, 14, 0.75, 0.15, 0.10, hours_ahead=60)
+    matches = add_matches(db_session, 14, 0.75, 0.15, 0.10, hours_ahead=60, full_catalog=True)
     assert all(m.date > utcnow() + dt.timedelta(days=2) for m in matches)
 
     generate_daily(db_session)
@@ -263,3 +263,22 @@ def test_a_long_match_history_never_turns_into_a_huge_query(db_session, plenty):
 
     assert len(rows(db_session)) == 3  # still builds every tier
     assert widest < 1500, widest  # was 3,000+ here, ~70,000 in production
+
+
+def test_no_kind_of_bet_appears_more_than_twice_in_a_tier(db_session, plenty):
+    """AI Picks spread across markets: not a slip of goal lines -- each kind of bet (all the goal over/under lines
+    count as one) at most twice, so a ten-leg slip uses at least five kinds."""
+
+    from collections import Counter
+
+    from app.betcode.selection import AI_PICKS_MAX_PER_KIND, _bet_group
+
+    generate_daily(db_session)
+    db_session.commit()
+
+    picks = rows(db_session)
+    assert picks
+    for source, pick in picks.items():
+        kinds = Counter(_bet_group(leg["market"]) for leg in pick.legs)
+        assert max(kinds.values()) <= AI_PICKS_MAX_PER_KIND == 2, (source, kinds)
+        assert len(kinds) >= 5, (source, kinds)

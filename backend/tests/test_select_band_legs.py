@@ -14,10 +14,23 @@ from app.timeutil import utcnow
 LEAGUE = "English Premier League"
 
 
-def _prediction(match_id: int, home: float, draw: float, away: float) -> Prediction:
+def poisson_breakdown(i: int) -> dict:
+    """Goal and corner expectations that vary from match to match, the way a real prediction's do. They open up the
+    rest of the catalog (team goals, clean sheets, halves, corners...), which a slip capped at two legs per kind of
+    bet needs to reach ten legs -- just as real predictions offer. Deterministic, so tests stay repeatable."""
+
+    home, away = 0.9 + (i * 37 % 16) / 10, 0.5 + (i * 23 % 11) / 10
+    return {"poisson": {
+        "lambda_home": home, "lambda_away": away, "lambda_home_ht": home * 0.44, "lambda_away_ht": away * 0.44,
+        "lambda_home_corners": 4 + (i * 13 % 30) / 10, "lambda_away_corners": 3 + (i * 7 % 30) / 10,
+    }}
+
+
+def _prediction(match_id: int, home: float, draw: float, away: float, *, full_catalog: bool = False) -> Prediction:
     """Outcome probabilities this produces (checked against the registry):
     Match Result -> the best of home/draw/away, Double Chance -> the best
-    pair sum, Total Goals 1.5 -> 0.80 whatever the 1X2 says."""
+    pair sum, Total Goals 1.5 -> 0.80 whatever the 1X2 says. ``full_catalog`` adds the Poisson expectations the
+    rest of the catalog is built from."""
 
     return Prediction(
         match_id=match_id, model_version="test", home_win=home, draw=draw, away_win=away,
@@ -25,11 +38,12 @@ def _prediction(match_id: int, home: float, draw: float, away: float) -> Predict
         correct_score_probabilities={"2-1": 0.11}, most_likely_score="2-1", most_likely_score_probability=0.11,
         global_outcome_market="Match Result", global_outcome_selection="Home Win", global_outcome_probability=home,
         confidence="HIGH", data_quality_score=1.0, model_agreement_score=0.9,
-        explanation={"positive": [], "negative": []}, model_breakdown={},
+        explanation={"positive": [], "negative": []},
+        model_breakdown=poisson_breakdown(match_id) if full_catalog else {},
     )
 
 
-def add_matches(db, count, home, draw, away, *, start=0, league=LEAGUE, hours_ahead=3):
+def add_matches(db, count, home, draw, away, *, start=0, league=LEAGUE, hours_ahead=3, full_catalog=False):
     created = []
     for i in range(start, start + count):
         h = Team(name=f"H{league[:3]}{home}{i}", league=league, aliases=[])
@@ -42,7 +56,7 @@ def add_matches(db, count, home, draw, away, *, start=0, league=LEAGUE, hours_ah
         )
         db.add(match)
         db.commit()
-        db.add(_prediction(match.id, home, draw, away))
+        db.add(_prediction(match.id, home, draw, away, full_catalog=full_catalog))
         db.commit()
         created.append(match)
     return created

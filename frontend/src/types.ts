@@ -808,6 +808,8 @@ export interface SuggestCriteria {
   target_odds?: number | null;
   /** "Best value": only picks our model rates better than their stored price. Priced like a price slip. */
   prefer_value?: boolean;
+  /** "No market more than twice": the most games any one kind of bet may be on (all goal lines are one kind). */
+  max_per_kind?: number | null;
   markets: string[];
   /** Empty = every league this deployment has data for; non-empty = any
    * one of these (a match only has one league, so this is a union). */
@@ -1112,6 +1114,7 @@ export interface SlipAssistantResult {
     /** The whole slip's price the member asked for ("20 odds slip"). */
     target_odds: number | null;
     prefer_value?: boolean;
+    max_per_kind?: number | null;
     avoid?: AvoidPick[];
     markets: string[];
     leagues: string[];
@@ -1130,6 +1133,7 @@ export interface SlipAssistantCurrent {
   /** Null on a price slip with no count asked for: the price decides how many games. */
   max_legs: number | null;
   prefer_value?: boolean;
+  max_per_kind?: number | null;
   min_probability: number;
   target_odds?: number | null;
   avoid?: AvoidPick[];

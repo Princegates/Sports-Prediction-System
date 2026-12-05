@@ -45,7 +45,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from sqlalchemy import select
 
-from app.betcode.selection import AI_PICKS_LEAGUES, SlipCriteria, select_floor_leg_slip
+from app.betcode.selection import AI_PICKS_LEAGUES, AI_PICKS_MAX_PER_KIND, SlipCriteria, select_floor_leg_slip
 from app.db.migrate import init_db
 from app.db.models import AdminPick
 from app.db.session import SessionLocal, engine
@@ -97,6 +97,8 @@ def main() -> None:
             result = select_floor_leg_slip(
                 db, criteria, args.min_legs, args.max_legs, args.target_odds,
                 exclude_match_ids=frozenset(used_match_ids),
+                # Many kinds of bet, none more than twice -- not a slip of goal lines.
+                max_per_kind=AI_PICKS_MAX_PER_KIND,
             )
             source = f"{SOURCE_PREFIX}{index}"
 

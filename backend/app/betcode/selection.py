@@ -934,6 +934,7 @@ def select_floor_leg_slip(
     target_min_odds: float,
     *,
     exclude_match_ids: frozenset[int] = frozenset(),
+    max_per_kind: int | None = None,
 ) -> SelectionResult:
     """Picks between ``min_legs`` and ``max_legs`` legs (one per match) whose
     combined odds clear ``target_min_odds`` -- scripts/generate_high_risk_slips.py's
@@ -957,7 +958,22 @@ def select_floor_leg_slip(
     """
 
     warnings: list[str] = []
-    candidates = [leg for leg in build_candidate_legs(db, criteria) if leg.match_id not in exclude_match_ids]
+    if max_per_kind:
+        # The AI Picks high-odds slips: every priced pick of every game (the whole catalog, not just each game's
+        # single strongest), so the slip can spread across kinds of bet -- no kind more than ``max_per_kind`` times.
+        pool = _build_random_pool(
+            db, min_probability=criteria.min_probability, markets=criteria.markets, leagues=criteria.leagues,
+            league=criteria.league, days_ahead=criteria.days_ahead, exclude_match_ids=exclude_match_ids,
+            whole_catalog=not criteria.markets,
+        )
+        prices = _latest_prices_for(db, pool)
+        candidates = [
+            dataclasses.replace(leg, decimal_odds=quote[0], priced_by=quote[1], priced_at=quote[2])
+            for legs in pool.values() for leg in legs
+            if (quote := prices.get((leg.match_id, leg.market, leg.selection))) is not None and quote[0] > 1.0
+        ]
+    else:
+        candidates = [leg for leg in build_candidate_legs(db, criteria) if leg.match_id not in exclude_match_ids]
     candidates.sort(key=lambda leg: leg.decimal_odds)
 
     if len(candidates) < min_legs:
@@ -971,11 +987,18 @@ def select_floor_leg_slip(
 
     chosen: list[Leg] = []
     combined_odds = 1.0
+    used_matches: set[int] = set()
+    per_kind: Counter[str] = Counter()
     for leg in candidates:
         if len(chosen) >= max_legs:
             break
         if len(chosen) >= min_legs and combined_odds >= target_min_odds:
             break
+        if max_per_kind:
+            if leg.match_id in used_matches or per_kind[_bet_group(leg.market)] >= max_per_kind:
+                continue
+            used_matches.add(leg.match_id)
+            per_kind[_bet_group(leg.market)] += 1
         chosen.append(leg)
         combined_odds *= leg.decimal_odds
 
@@ -1152,6 +1175,15 @@ def build_confidence_candidates(
     return legs
 
 
+def _kind_limit_warning(have: int, wanted: int, max_per_kind: int) -> str:
+    times = "once" if max_per_kind == 1 else "twice" if max_per_kind == 2 else f"{max_per_kind} times"
+    return (
+        f"With no kind of bet used more than {times} (all goal lines count as one kind), only {have} "
+        f"game{'s' if have != 1 else ''} fit -- fewer than the {wanted} asked for. Allow more of each kind, choose "
+        "more bet types, or lower the chance floor for more."
+    )
+
+
 def select_legs_by_confidence(
     db: Session,
     *,
@@ -1169,6 +1201,7 @@ def select_legs_by_confidence(
     exclude_legs: frozenset[tuple[int, str]] = frozenset(),
     user_salt: int | None = None,
     whole_catalog: bool = False,
+    max_per_kind: int | None = None,
 ) -> ConfidencePick:
     """The no-odds sibling of select_legs: picks up to max_legs matches,
     safest (highest model probability) first, each clearing min_probability
@@ -1180,6 +1213,8 @@ def select_legs_by_confidence(
 
     See build_confidence_candidates for what ``exclude_match_ids`` is for.
     ``user_salt`` is passed straight to _user_jitter -- see there for why.
+    ``max_per_kind`` ("no market more than twice"): no kind of bet (_bet_group) more than that many times, even if
+    the slip comes out shorter.
     """
 
     # Every qualifying market per match (its strongest selection in each),
@@ -1195,6 +1230,9 @@ def select_legs_by_confidence(
     # kind, each other market (and each handicap or corners line) as its own -- never the same kind twice.
     distinct = whole_catalog and not markets
     cap = 1 if distinct else _per_market_cap(max_legs, markets)
+    if max_per_kind:
+        cap = min(cap, max_per_kind)
+    kind_of = _bet_group if (distinct or max_per_kind) else _market_family
 
     # Best supported first -- the model's probability plus how far the teams lift it above that line's usual
     # rate (see team_edge) -- one leg per match, at most `cap` legs per market. The
@@ -1228,7 +1266,7 @@ def select_legs_by_confidence(
         for leg in options:
             if len(chosen) >= max_legs:
                 break
-            family = _bet_group(leg.market) if distinct else _market_family(leg.market)
+            family = kind_of(leg.market)
             if leg.match_id in used_matches or per_market[family] >= cap:
                 continue
             chosen.append(leg)
@@ -1236,6 +1274,8 @@ def select_legs_by_confidence(
             per_market[family] += 1
             added += 1
         if not distinct or len(chosen) >= max_legs or len(used_matches) >= len(pool):
+            break
+        if max_per_kind and cap >= max_per_kind:
             break
         cap += 1
     repeated = cap > first_cap and bool(chosen)
@@ -1252,16 +1292,19 @@ def select_legs_by_confidence(
             "accuracy floor, or pick a different market."
         )
     if candidates and len(chosen) < max_legs:
-        warnings.append(
-            f"Only {len(chosen)} game{'s' if len(chosen) != 1 else ''} {_window_description(days_ahead, date_from, date_to)} "
-            f"clear {min_probability:.0%} in these settings -- fewer than the {max_legs} asked for."
-        )
+        if max_per_kind and len(used_matches) < len(pool):
+            warnings.append(_kind_limit_warning(len(chosen), max_legs, max_per_kind))
+        else:
+            warnings.append(
+                f"Only {len(chosen)} game{'s' if len(chosen) != 1 else ''} {_window_description(days_ahead, date_from, date_to)} "
+                f"clear {min_probability:.0%} in these settings -- fewer than the {max_legs} asked for."
+            )
     if repeated and distinct:
         warnings.append(
             f"There are fewer kinds of bet than games here, so after each kind is used once some are used again "
             f"(at most {max(per_market.values())} times)."
         )
-    elif len(candidates) > len(chosen):
+    elif len(candidates) > len(chosen) and not max_per_kind:
         if len(chosen) < max_legs:
             warnings.append(
                 f"{len(candidates)} matches qualify, but only {len(chosen)} legs fit while keeping each market "
@@ -1303,6 +1346,7 @@ def select_legs_featuring_every_market(
     exclude_match_ids: frozenset[int] = frozenset(),
     exclude_legs: frozenset[tuple[int, str]] = frozenset(),
     user_salt: int | None = None,
+    max_per_kind: int | None = None,
 ) -> ConfidencePick:
     """select_legs_by_confidence collapses each match to its single
     strongest qualifying outcome, regardless of which wanted market that
@@ -1380,8 +1424,11 @@ def select_legs_featuring_every_market(
     # re-scanning legs it already knows are either taken or already used.
     cursors: dict[str, int] = {m: 0 for m in guaranteed}
     no_available_match: list[str] = []
+    per_kind: Counter[str] = Counter()
 
     def _next_available(market: str) -> Leg | None:
+        if max_per_kind and per_kind[_bet_group(market)] >= max_per_kind:
+            return None
         legs = legs_by_market[market]
         i = cursors[market]
         while i < len(legs):
@@ -1399,6 +1446,7 @@ def select_legs_featuring_every_market(
             continue
         chosen.append(leg)
         used_matches.add(leg.match_id)
+        per_kind[_bet_group(market)] += 1
 
     exhausted = set(no_available_match)
     while len(chosen) < max_legs and len(exhausted) < len(guaranteed):
@@ -1413,6 +1461,7 @@ def select_legs_featuring_every_market(
                 continue
             chosen.append(leg)
             used_matches.add(leg.match_id)
+            per_kind[_bet_group(market)] += 1
 
     chosen.sort(key=lambda leg: -leg.model_probability)
 
@@ -1437,6 +1486,8 @@ def select_legs_featuring_every_market(
             f"{len(markets)} markets selected but the leg cap is {max_legs} -- "
             f"{', '.join(dropped_for_cap)} didn't make the cut."
         )
+    if max_per_kind and pool and len(chosen) < max_legs and len(used_matches) < len(pool):
+        warnings.append(_kind_limit_warning(len(chosen), max_legs, max_per_kind))
     if chosen:
         drop = 1.0 - combined_probability
         warnings.append(
@@ -1608,6 +1659,7 @@ def select_random_legs(
     rng: random.Random | None = None,
     whole_catalog: bool = False,
     team_driven: bool = False,
+    max_per_kind: int | None = None,
 ) -> ConfidencePick:
     """select_legs_by_confidence's random sibling: the same qualifying
     matches (_build_random_pool -- one *match* per leg, a wanted market,
@@ -1651,7 +1703,18 @@ def select_random_legs(
     # One market drawn per match, not the match's own strongest -- this is
     # the actual fix: the same match can supply a Handicap +3 on one draw
     # and a Double Chance or Match Result on the next.
-    if whole_catalog and not markets:
+    if max_per_kind:
+        # The AI Picks random slips: each game's market drawn from the kinds of bet still under the limit.
+        chosen, per_kind = [], Counter()
+        for match_id in rng.sample(match_ids, len(match_ids)):
+            if len(chosen) >= size:
+                break
+            open_legs = [leg for leg in pool[match_id] if per_kind[_bet_group(leg.market)] < max_per_kind]
+            if open_legs:
+                leg = rng.choice(open_legs)
+                chosen.append(leg)
+                per_kind[_bet_group(leg.market)] += 1
+    elif whole_catalog and not markets:
         # Whole catalog (no market chosen): every leg a different market. Walk
         # the matches in random order, each drawing a market no earlier leg
         # used; a match with none left is skipped for the next one.
@@ -1707,6 +1770,8 @@ def select_band_legs(
     leagues: tuple[str, ...] = (),
     days_ahead: int = DEFAULT_DAYS_AHEAD,
     exclude_match_ids: frozenset[int] = frozenset(),
+    whole_catalog: bool = False,
+    max_per_kind: int | None = None,
 ) -> ConfidencePick:
     """A slip whose every leg sits inside one probability band --
     ``min_probability`` <= leg < ``max_probability`` -- which is what makes
@@ -1725,11 +1790,15 @@ def select_band_legs(
 
     ``exclude_match_ids`` lets a caller building several slips in one run
     keep them on different matches.
+
+    ``max_per_kind`` (the AI Picks slips: AI_PICKS_MAX_PER_KIND, with ``whole_catalog``) is a hard limit instead:
+    no kind of bet (_bet_group -- every goal line is one kind) more than that many times, and no topping up past
+    it. A slip that can't reach ``min_legs`` that way comes back short and says so.
     """
 
     pool = _build_random_pool(
         db, min_probability=min_probability, markets=markets, leagues=leagues, league=None,
-        days_ahead=days_ahead, exclude_match_ids=exclude_match_ids,
+        days_ahead=days_ahead, exclude_match_ids=exclude_match_ids, whole_catalog=whole_catalog,
     )
     candidates = sorted(
         (leg for legs in pool.values() for leg in legs if leg.model_probability < max_probability),
@@ -1752,22 +1821,26 @@ def select_band_legs(
     # band actually has can't fill the slip -- if only two families offer
     # anything in the band, each is allowed half the slip rather than the
     # slip stopping short at the minimum.
-    families_present = {_market_family(leg.market) for leg in candidates}
-    cap = max(_per_market_cap(max_legs, markets or DEFAULT_MARKETS), math.ceil(max_legs / len(families_present)))
+    kind_of = _bet_group if max_per_kind else _market_family
+    families_present = {kind_of(leg.market) for leg in candidates}
+    if max_per_kind:
+        cap = max_per_kind
+    else:
+        cap = max(_per_market_cap(max_legs, markets or DEFAULT_MARKETS), math.ceil(max_legs / len(families_present)))
     chosen: list[Leg] = []
     used_matches: set[int] = set()
     per_family: Counter[str] = Counter()
     for leg in candidates:
         if len(chosen) >= max_legs:
             break
-        family = _market_family(leg.market)
+        family = kind_of(leg.market)
         if leg.match_id in used_matches or per_family[family] >= cap:
             continue
         chosen.append(leg)
         used_matches.add(leg.match_id)
         per_family[family] += 1
 
-    if len(chosen) < min_legs:
+    if len(chosen) < min_legs and not max_per_kind:
         for leg in candidates:
             if len(chosen) >= min_legs:
                 break
@@ -1791,6 +1864,11 @@ def select_band_legs(
         candidates_considered=len(in_band_matches),
         warnings=warnings,
     )
+
+
+# AI Picks slips (risk tiers, random picks, high-odds slips): no kind of bet more than this many times on one slip
+# -- all goal lines are one kind (see _bet_group) -- drawn from the whole catalog so there are kinds enough to fill it.
+AI_PICKS_MAX_PER_KIND = 2
 
 
 # The "accumulator" style: a long slip of short-priced legs, each in a band
@@ -1857,6 +1935,7 @@ def select_legs_accumulator(
     exclude_match_ids: frozenset[int] = frozenset(),
     exclude_legs: frozenset[tuple[int, str]] = frozenset(),
     user_salt: int | None = None,
+    max_per_kind: int | None = None,
 ) -> ConfidencePick:
     """A slip built the way a short-priced mixed accumulator is: for each game
     the bet whose chance lands nearest the middle of the 66-84% band, not the
@@ -1932,16 +2011,23 @@ def select_legs_accumulator(
     # market is nearest the middle for most games.
     chosen: list[Leg] = []
     per_market: Counter[str] = Counter()
+    per_kind: Counter[str] = Counter()
     remaining = set(ranked)
+    kind_limited = False
     while remaining and len(chosen) < max_legs:
         best: tuple[float, int, Leg] | None = None
         for match_id in remaining:
             for leg in ranked[match_id]:
                 if per_market[leg.market] >= cap:
                     continue
+                if max_per_kind and per_kind[_bet_group(leg.market)] >= max_per_kind:
+                    continue
                 score = distance(leg) + REPEAT_PENALTY * per_market[leg.market]
                 if best is None or (score, match_id) < (best[0], best[1]):
                     best = (score, match_id, leg)
+        if best is None and max_per_kind:  # a hard limit the member set: stop short rather than break it
+            kind_limited = True
+            break
         if best is None:  # every market is at its cap: top up past it rather than stop short
             match_id = min(remaining, key=lambda mid: (distance(ranked[mid][0]), mid))
             leg = ranked[match_id][0]
@@ -1949,6 +2035,7 @@ def select_legs_accumulator(
             _, match_id, leg = best
         chosen.append(leg)
         per_market[leg.market] += 1
+        per_kind[_bet_group(leg.market)] += 1
         remaining.discard(match_id)
 
     chosen.sort(key=lambda l: (l.kickoff, l.match_id))
@@ -1957,7 +2044,9 @@ def select_legs_accumulator(
         combined_probability *= leg.model_probability
 
     warnings: list[str] = []
-    if len(chosen) < max_legs:
+    if kind_limited:
+        warnings.append(_kind_limit_warning(len(chosen), max_legs, max_per_kind))
+    elif len(chosen) < max_legs:
         warnings.append(
             f"Only {len(chosen)} game(s) have a bet between {floor:.0%} and {ceiling:.0%} right now -- fewer than "
             f"the {max_legs} asked for. Widen the dates or leagues for more."
@@ -2223,6 +2312,7 @@ def select_legs_near_odds(
     user_salt: int | None = None,
     whole_catalog: bool = False,
     prefer_value: bool = False,
+    max_per_kind: int | None = None,
 ) -> ConfidencePick:
     """A slip whose combined price lands near ``target_odds`` ("a 20 odds slip"), built only from legs that have a
     real stored bookmaker price -- no price is ever estimated, so a game nobody has quoted is not a candidate.
@@ -2236,7 +2326,8 @@ def select_legs_near_odds(
       still leaves a mix of bet types;
     * with no bet type chosen, the fewest repeats of a kind of bet first, and never more than half the slip on one
       kind when there is a choice;
-    * ``prefer_value``: only picks our model rates better than their price.
+    * ``prefer_value``: only picks our model rates better than their price;
+    * ``max_per_kind``: no kind of bet (all goal lines are one) more than that many times, whatever else gives.
 
     When nothing fits, the closest slip comes back with a warning, and ``alternatives`` says what *is* reachable --
     the same count at a lower price, the price with a different count, or a lower floor -- for the member to choose.
@@ -2270,12 +2361,16 @@ def select_legs_near_odds(
                               warnings=warnings)
 
     low, high = target_odds * ODDS_BAND_BELOW, target_odds * ODDS_BAND_ABOVE
-    kinds = [_bet_group(leg.market) if not markets else leg.market for leg in options]
+    kinds = [_bet_group(leg.market) if not markets or max_per_kind else leg.market for leg in options]
     exact = max_legs if max_legs else None
     limits = [exact] if exact else sorted({typical_leg_count(target_odds), ODDS_TARGET_HARD_LEGS})
     started = time.monotonic()
 
     def caps_for(limit: int, kinds_at: int, scaled: bool) -> list[int]:
+        caps = _caps(limit, kinds_at, scaled)
+        return sorted({min(c, max_per_kind) for c in caps}) if max_per_kind else caps
+
+    def _caps(limit: int, kinds_at: int, scaled: bool) -> list[int]:
         if kinds_at < 2:
             return [limit]
         share = max(1, math.ceil(limit * MAX_KIND_SHARE))
@@ -2334,7 +2429,7 @@ def select_legs_near_odds(
             f"A slip of {len(legs_out)} games needs safer games, so each one is at least {used_floor:.0%} likely "
             f"(you asked for {min_probability:.0%} or more)."
         )
-    if legs_out and not markets and used_cap > 1 and 0 < used_kinds <= 2:
+    if legs_out and not markets and not max_per_kind and used_cap > 1 and 0 < used_kinds <= 2:
         warnings.append(
             f"Only {used_kinds} kind{'s' if used_kinds != 1 else ''} of bet are at least {used_floor:.0%} likely "
             f"and have a stored price, so a kind of bet is used up to {used_cap} times. Lower the chance floor to "
@@ -2357,10 +2452,15 @@ def select_legs_near_odds(
             "floor or ask for fewer games."
         )
 
+    if not reached and max_per_kind and legs_out:
+        warnings.append(
+            f"No kind of bet is used more than {max_per_kind} time{'s' if max_per_kind != 1 else ''} (all goal lines "
+            "count as one kind), as asked -- that limit is kept even though the slip misses the price."
+        )
     alternatives: list[dict] = []
     if not reached:
         alternatives = _alternatives(options, kinds, target_odds=target_odds, min_probability=min_probability,
-                                     exact=exact, markets=markets)
+                                     exact=exact, markets=markets, max_per_kind=max_per_kind)
     return ConfidencePick(
         legs=legs_out, combined_probability=probability, candidates_considered=considered,
         warnings=warnings, combined_odds=product if legs_out else 1.0, alternatives=alternatives,
@@ -2368,7 +2468,7 @@ def select_legs_near_odds(
 
 
 def _alternatives(options: list[Leg], kinds: list[str], *, target_odds: float, min_probability: float,
-                  exact: int | None, markets: tuple[str, ...]) -> list[dict]:
+                  exact: int | None, markets: tuple[str, ...], max_per_kind: int | None = None) -> list[dict]:
     """What the member *can* have when count, floor and price don't all fit: keep the count at the price it can
     reach, keep the price with the count that reaches it, or the highest lower floor that fits all three. Each is
     {"label", "changes"} -- the settings to rerun with."""
@@ -2377,6 +2477,8 @@ def _alternatives(options: list[Leg], kinds: list[str], *, target_odds: float, m
         indexes = [i for i, leg in enumerate(options) if leg.model_probability >= floor - 1e-9]
         kinds_at = len({kinds[i] for i in indexes})
         cap = limit if kinds_at < 2 or markets else max(1, math.ceil(limit * MAX_KIND_SHARE))
+        if max_per_kind:
+            cap = min(cap, max_per_kind)
         return _Optimiser(options, kinds, indexes, target=target, low=target * ODDS_BAND_BELOW,
                           high=target * ODDS_BAND_ABOVE, n=n, limit=limit, cap=cap)
 
@@ -2436,6 +2538,7 @@ def select_value_legs(
     exclude_legs: frozenset[tuple[int, str]] = frozenset(),
     user_salt: int | None = None,
     whole_catalog: bool = False,
+    max_per_kind: int | None = None,
 ) -> ConfidencePick:
     """"Best value" with no price asked for: up to ``max_legs`` games (6 by default) whose stored price is longer
     than our model's chance implies (chance x price >= VALUE_MIN_EDGE), likeliest first, one game per match and
@@ -2447,9 +2550,11 @@ def select_value_legs(
         avoid=avoid, days_ahead=days_ahead, date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids,
         exclude_legs=exclude_legs, user_salt=user_salt, whole_catalog=whole_catalog, prefer_value=True,
     )
-    kind_of = (lambda leg: leg.market) if markets else (lambda leg: _bet_group(leg.market))
+    kind_of = (lambda leg: leg.market) if markets and not max_per_kind else (lambda leg: _bet_group(leg.market))
     kinds_available = len({kind_of(leg) for leg in options})
     cap = n if kinds_available < 2 else max(1, math.ceil(n * MAX_KIND_SHARE))
+    if max_per_kind:
+        cap = min(cap, max_per_kind)
     chosen: list[Leg] = []
     games: set[int] = set()
     per_kind: Counter[str] = Counter()
@@ -2471,6 +2576,8 @@ def select_value_legs(
             f"No game at {min_probability:.0%} or more has a stored price longer than our model's chance implies "
             "right now. Lower the chance floor, widen the dates or leagues, or try again after the next odds update."
         )
+    elif len(chosen) < n and max_per_kind and len(games) < len({leg.match_id for leg in options}):
+        warnings.append(_kind_limit_warning(len(chosen), n, max_per_kind))
     elif len(chosen) < n:
         warnings.append(f"Only {len(chosen)} game{'s' if len(chosen) != 1 else ''} rate better than their price.")
     if chosen:

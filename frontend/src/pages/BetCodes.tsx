@@ -274,6 +274,8 @@ export function BetCodes() {
   const [teams, setTeams] = useState<string[]>([]);
   // Picks the slip must not use ("no Under 4.5"), set by the describe-your-slip box.
   const [avoid, setAvoid] = useState<AvoidPick[]>([]);
+  // "No market more than twice": the most games any one kind of bet may be on (null = no limit).
+  const [maxPerKind, setMaxPerKind] = useState<number | null>(null);
   const [assistantRange, setAssistantRange] = useState<{ from: string; to: string; key: string } | null>(null);
   const dayKey = `${selectedDate ?? ""}|${daysAhead}`;
   const range = assistantRange && assistantRange.key === dayKey ? assistantRange : null;
@@ -438,6 +440,7 @@ export function BetCodes() {
       min_probability: minProbability,
       target_odds: targetOdds ?? undefined,
       prefer_value: preferValue || undefined,
+      max_per_kind: maxPerKind ?? undefined,
       avoid,
       leagues: selectedLeagues,
       teams,
@@ -647,6 +650,8 @@ export function BetCodes() {
     setTeams(c.teams);
     const toAvoid = c.avoid ?? [];
     setAvoid(toAvoid);
+    const perKind = c.max_per_kind ?? null;
+    setMaxPerKind(perKind);
     setSelectedDate(oneDay);
     setDaysAhead(days);
     // The span is only honoured while the date controls stay as set here (see dayKey).
@@ -663,6 +668,7 @@ export function BetCodes() {
           max_legs: priced && c.max_legs == null ? undefined : legs, target_odds: odds,
           prefer_value: value || undefined,
           min_probability: floor, markets: c.markets, leagues, teams: c.teams, avoid: toAvoid,
+          max_per_kind: perKind ?? undefined,
           days_ahead: days, date_from: span ? span.from : oneDay, date_to: span ? span.to : oneDay,
           feature_all_markets: false, style: accumulator ? "accumulator" : undefined,
         }),
@@ -728,6 +734,7 @@ export function BetCodes() {
     setSelectedLeagues(settings.leagues ?? []);
     setTeams(settings.teams ?? []);
     setAvoid(settings.avoid ?? []);
+    setMaxPerKind(settings.max_per_kind ?? null);
     setSelectedDate(null);
     setDaysAhead(days);
     setAssistantRange(null);
@@ -761,6 +768,7 @@ export function BetCodes() {
       min_probability: minProbability,
       target_odds: targetOdds,
       prefer_value: preferValue,
+      max_per_kind: maxPerKind,
       avoid,
       markets,
       leagues: selectedLeagues,
@@ -1004,6 +1012,19 @@ export function BetCodes() {
         getCurrent={currentSettings}
         onResult={runFromAssistant}
       />
+      {maxPerKind != null && (
+        <div className="filter-bar" style={{ marginBottom: 16 }} aria-label="Limit on repeating a kind of bet">
+          <span className="meta">Mixing markets:</span>
+          <button
+            type="button"
+            className="filter-chip active"
+            title="Remove this limit"
+            onClick={() => setMaxPerKind(null)}
+          >
+            No bet type more than {maxPerKind === 1 ? "once" : maxPerKind === 2 ? "twice" : `${maxPerKind} times`} ✕
+          </button>
+        </div>
+      )}
       {avoid.length > 0 && (
         <div className="filter-bar" style={{ marginBottom: 16 }} aria-label="Picks this slip leaves out">
           <span className="meta">Leaving out:</span>

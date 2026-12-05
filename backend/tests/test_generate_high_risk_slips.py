@@ -17,7 +17,8 @@ from pathlib import Path
 import pytest
 
 from app.timeutil import utcnow
-from app.db.models import AdminPick, Match, MatchOdds, Prediction, Team
+from app.db.models import AdminPick, Match, MatchOdds, Team
+from tests.test_select_band_legs import _prediction as band_prediction
 
 BASE = utcnow() + dt.timedelta(hours=6)
 
@@ -25,6 +26,15 @@ BASE = utcnow() + dt.timedelta(hours=6)
 # non-overlapping 10-to-20-leg slips (up to 60 legs total) each able to
 # clear 50x without running out of candidates.
 LADDER = [round(1.05 + 0.03 * i, 3) for i in range(60)]
+
+# Real odds cover many markets per game; the ladder quotes each game on one of these in turn, so a slip can spread
+# across kinds of bet (AI Picks use no kind more than twice). Every one clears 65% on these predictions.
+QUOTED_PICKS = [
+    ("Match Result", "Home Win"), ("Double Chance", "Home/Away"), ("Total Goals 1.5", "Over 1.5"),
+    ("Home Goals 0.5", "Over 0.5"), ("Away Clean Sheet", "No"), ("Home Team or GG", "Yes"),
+    ("HT Both Teams To Score", "No"), ("2H Total Goals 2.5", "Under 2.5"), ("2H Total Goals 0.5", "Over 0.5"),
+    ("2H Both Teams To Score", "No"), ("HT Double Chance", "Home/Draw"), ("Total Corners 7.5", "Over 7.5"),
+]
 
 
 @pytest.fixture()
@@ -35,16 +45,6 @@ def script():
     spec.loader.exec_module(module)
     return module
 
-
-def _prediction(match_id: int) -> Prediction:
-    return Prediction(
-        match_id=match_id, model_version="test", home_win=0.75, draw=0.15, away_win=0.10,
-        over_probabilities={"2.5": 0.60}, btts_yes=0.55, btts_no=0.45,
-        correct_score_probabilities={"2-1": 0.11}, most_likely_score="2-1", most_likely_score_probability=0.11,
-        global_outcome_market="Match Result", global_outcome_selection="Home Win", global_outcome_probability=0.75,
-        confidence="HIGH", data_quality_score=1.0, model_agreement_score=0.9,
-        explanation={"positive": [], "negative": []}, model_breakdown={},
-    )
 
 
 def _ladder_matches(db_session, odds_list: list[float] = LADDER) -> list[Match]:
@@ -63,9 +63,10 @@ def _ladder_matches(db_session, odds_list: list[float] = LADDER) -> list[Match]:
         db_session.add(match)
         db_session.commit()
         db_session.refresh(match)
-        db_session.add(_prediction(match.id))
+        db_session.add(band_prediction(match.id, 0.75, 0.15, 0.10, full_catalog=True))
+        market, selection = QUOTED_PICKS[i % len(QUOTED_PICKS)]
         db_session.add(MatchOdds(
-            match_id=match.id, bookmaker="Bet9ja", market="Match Result", selection="Home Win", decimal_odds=odds,
+            match_id=match.id, bookmaker="Bet9ja", market=market, selection=selection, decimal_odds=odds,
         ))
         matches.append(match)
     db_session.commit()
@@ -176,3 +177,21 @@ def test_dry_run_writes_nothing(db_session, script, capsys):
 
     assert db_session.query(AdminPick).count() == 0
     assert "Dry run -- nothing written" in capsys.readouterr().out
+
+
+def test_no_kind_of_bet_appears_more_than_twice_in_a_jackpot(db_session, script):
+    from collections import Counter
+
+    from app.betcode.selection import _bet_group
+
+    _ladder_matches(db_session)
+    sys.argv = ["generate_high_risk_slips.py"]
+    script.main()
+
+    db_session.expire_all()
+    picks = db_session.query(AdminPick).all()
+    assert picks
+    for pick in picks:
+        kinds = Counter(_bet_group(leg["market"]) for leg in pick.legs)
+        assert max(kinds.values()) <= 2, (pick.source, kinds)
+        assert len(kinds) >= 5, (pick.source, kinds)

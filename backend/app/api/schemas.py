@@ -1073,6 +1073,8 @@ class SuggestCriteriaIn(BaseModel):
     # "Best value": only picks our model rates better than their stored price (a model estimate). Priced like a
     # price slip; works with or without target_odds.
     prefer_value: bool = False
+    # "No market more than twice": no kind of bet (all goal lines count as one) on more than this many games.
+    max_per_kind: int | None = Field(default=None, ge=1, le=10)
     markets: list[str] = []
     # Empty = every league this deployment has data for; non-empty = any one
     # of these (a match only has one league, so this is a union, not an
@@ -1137,6 +1139,7 @@ class SlipRequestCriteriaIn(BaseModel):
     min_probability: float | None = None
     target_odds: float | None = None
     prefer_value: bool = False
+    max_per_kind: int | None = Field(default=None, ge=1, le=10)
     markets: list[str] = Field(default_factory=list, max_length=20)
     leagues: list[str] = Field(default_factory=list, max_length=20)
     teams: list[str] = Field(default_factory=list, max_length=8)
@@ -1169,6 +1172,8 @@ class SlipRequestCriteriaOut(BaseModel):
     target_odds: float | None = None
     # "Best value": only picks our model rates better than their stored price.
     prefer_value: bool = False
+    # "No market more than twice": no kind of bet on more than this many games.
+    max_per_kind: int | None = None
     markets: list[str] = []
     leagues: list[str] = []
     teams: list[str] = []

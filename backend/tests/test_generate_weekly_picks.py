@@ -37,9 +37,9 @@ def script():
 
 @pytest.fixture()
 def plenty(db_session):
-    add_matches(db_session, 12, 0.75, 0.15, 0.10)
-    add_matches(db_session, 36, 0.62, 0.22, 0.16, start=100)
-    add_matches(db_session, 6, 0.45, 0.28, 0.27, start=200)
+    add_matches(db_session, 12, 0.75, 0.15, 0.10, full_catalog=True)
+    add_matches(db_session, 36, 0.62, 0.22, 0.16, start=100, full_catalog=True)
+    add_matches(db_session, 6, 0.45, 0.28, 0.27, start=200, full_catalog=True)
 
 
 def weekly(db):
@@ -169,7 +169,7 @@ def test_a_dry_run_writes_nothing(db_session, plenty, script, capsys):
 def test_the_weekly_cadence_looks_further_ahead_than_the_daily_one(db_session, script):
     """Matches six days out: beyond the daily window, inside the weekly one."""
 
-    add_matches(db_session, 14, 0.75, 0.15, 0.10, hours_ahead=6 * 24)
+    add_matches(db_session, 14, 0.75, 0.15, 0.10, hours_ahead=6 * 24, full_catalog=True)
 
     from app.risk_picks import generate_daily
 

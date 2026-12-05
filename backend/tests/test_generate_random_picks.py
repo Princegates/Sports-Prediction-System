@@ -16,7 +16,8 @@ from pathlib import Path
 import pytest
 
 from app.timeutil import utcnow
-from app.db.models import AdminPick, Match, Prediction, Team
+from app.db.models import AdminPick, Match, Team
+from tests.test_select_band_legs import _prediction as band_prediction
 
 BASE = utcnow() + dt.timedelta(hours=6)
 
@@ -29,16 +30,6 @@ def script():
     spec.loader.exec_module(module)
     return module
 
-
-def _prediction(match_id: int) -> Prediction:
-    return Prediction(
-        match_id=match_id, model_version="test", home_win=0.75, draw=0.15, away_win=0.10,
-        over_probabilities={"2.5": 0.60}, btts_yes=0.55, btts_no=0.45,
-        correct_score_probabilities={"2-1": 0.11}, most_likely_score="2-1", most_likely_score_probability=0.11,
-        global_outcome_market="Match Result", global_outcome_selection="Home Win", global_outcome_probability=0.75,
-        confidence="HIGH", data_quality_score=1.0, model_agreement_score=0.9,
-        explanation={"positive": [], "negative": []}, model_breakdown={},
-    )
 
 
 def _favorite_matches(db_session, count: int = 20) -> list[Match]:
@@ -61,7 +52,8 @@ def _favorite_matches(db_session, count: int = 20) -> list[Match]:
         db_session.add(match)
         db_session.commit()
         db_session.refresh(match)
-        db_session.add(_prediction(match.id))
+        # Real predictions open up the whole catalog, so a slip can use many kinds of bet, none more than twice.
+        db_session.add(band_prediction(match.id, 0.75, 0.15, 0.10, full_catalog=True))
         matches.append(match)
     db_session.commit()
     return matches
@@ -215,3 +207,21 @@ def test_dry_run_writes_nothing(db_session, script, capsys):
 
     assert db_session.query(AdminPick).count() == 0
     assert "Dry run -- nothing written" in capsys.readouterr().out
+
+
+def test_no_kind_of_bet_appears_more_than_twice_in_a_slip(db_session, script):
+    from collections import Counter
+
+    from app.betcode.selection import _bet_group
+
+    _favorite_matches(db_session)
+    sys.argv = ["generate_random_picks.py", "--which", "both"]
+    script.main()
+
+    db_session.expire_all()
+    picks = db_session.query(AdminPick).all()
+    assert picks
+    for pick in picks:
+        kinds = Counter(_bet_group(leg["market"]) for leg in pick.legs)
+        assert max(kinds.values()) <= 2, (pick.source, kinds)
+        assert len(kinds) >= 5, (pick.source, kinds)

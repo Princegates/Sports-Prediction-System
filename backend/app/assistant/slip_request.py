@@ -53,6 +53,7 @@ MIN_TARGET_ODDS, MAX_TARGET_ODDS = 1.5, 1000.0
 MIN_FLOOR, MAX_FLOOR = 0.50, 0.95
 MAX_DAYS_AHEAD = 14
 MAX_MARKETS = 12
+MAX_PER_KIND = 10  # "no market more than N times"
 
 
 @lru_cache(maxsize=1)
@@ -181,6 +182,9 @@ def _examples() -> str:
 "10 games but no draws and no under 4.5"
 {"intent":"build","max_legs":10,"avoid":[{"market":"Match Result","selection":"Draw"},{"market":"Total Goals 4.5","selection":"Under 4.5"}],"summary":"10 games, leaving out draws and Under 4.5 goals"}
 
+"don't use one market more than twice" / "max 2 of each bet type" / "mix the markets"
+{"intent":"refine","max_per_market":2,"summary":"No kind of bet used more than twice"}
+
 (current settings are on screen) "exclude under 4.5 goals"
 {"intent":"refine","avoid":[{"market":"Total Goals 4.5","selection":"Under 4.5"}],"summary":"Leaving out Under 4.5 goals"}
 
@@ -255,6 +259,7 @@ Reply with ONE JSON object and nothing else. Keys (omit one, or use null, when t
 - "days_ahead": integer 1-{MAX_DAYS_AHEAD}, only for a loose span from now ("this week" -> 7) when dates would be false precision.
 - "target_odds": number 1.5-1000, the TOTAL price of the whole slip they want ("20 odds slip", "20x", "odds of 50", "something that pays 10 times"). The builder then chooses as many of the likeliest games as it takes to land near it, so do NOT set "max_legs" unless they also say how many games. Never for a single game's price.
 - "avoid": a list of picks the slip must NOT use, each {{"market": <name from the market list>, "selection": <the pick's own name>}}; omit "selection" to avoid a whole market. "no under 4.5 goals" -> {{"market":"Total Goals 4.5","selection":"Under 4.5"}}; "no draws" -> {{"market":"Match Result","selection":"Draw"}}; "no corners" -> the corners markets with no selection. This is different from "markets", which only lists the bet types to include. For "refine" return the whole list that should now apply (the on-screen list plus the new ones; an empty list clears it).
+- "max_per_market": integer 1-10, the most games any one kind of bet may be used on ("no market more than twice" -> 2, "every game a different market" -> 1, "mix the markets more" -> 2). All goal over/under lines count as one kind. The builder keeps this limit even if the slip comes out shorter. Use 0 on "refine" to remove the limit. Omit when they don't mention repeats.
 - "value": true when they want value picks: "best value", "value bets", "good odds for the chance", "where the bookies are wrong". The builder then only uses picks our model rates better than their bookmaker price. Use false on "refine" to turn it off.
 - "style": "accumulator" for a long mixed slip of many short, likely legs ("acca", "accumulator", "mixed", "many games", 12 or more games), else omit.
 - "summary": one short sentence saying what you set ("12 games from the Premier League on Saturday, goals markets"). For "refine", say what changed.
@@ -462,6 +467,13 @@ def sanitise(raw: dict, db: Session, today: dt.date, current: dict | None = None
     elif intent == "refine" and raw.get("value") is not None:
         criteria.pop("prefer_value", None)
 
+    if present("max_per_market"):
+        limit = _num(raw.get("max_per_market"))
+        if limit is not None and limit >= 1:
+            criteria["max_per_kind"] = max(1, min(MAX_PER_KIND, int(round(limit))))
+        elif limit is not None:
+            criteria.pop("max_per_kind", None)  # 0 clears the limit
+
     if "avoid" in raw and isinstance(raw.get("avoid"), list):
         avoid = _clean_avoid(raw["avoid"], notes)
         if avoid:
@@ -574,6 +586,9 @@ def _clean_current(current: dict | None, db: Session, today: dt.date) -> dict:
         out["avoid"] = avoid
     if current.get("prefer_value") is True:
         out["prefer_value"] = True
+    limit = _num(current.get("max_per_kind"))
+    if limit is not None and limit >= 1:
+        out["max_per_kind"] = max(1, min(MAX_PER_KIND, int(round(limit))))
     if current.get("style") == "accumulator":
         out["style"] = "accumulator"
     return out
@@ -628,6 +643,7 @@ SLIP_REPLY_SCHEMA: dict = {
         "min_probability": _nullable({"type": "number"}),
         "target_odds": _nullable({"type": "number"}),
         "value": _nullable({"type": "boolean"}),
+        "max_per_market": _nullable({"type": "integer"}),
         "markets": _nullable(_STRINGS),
         "leagues": _nullable(_STRINGS),
         "teams": _nullable(_STRINGS),
@@ -643,8 +659,8 @@ SLIP_REPLY_SCHEMA: dict = {
         "summary": {"type": "string"},
         "ignored": _nullable(_STRINGS),
     },
-    "required": ["intent", "reply", "max_legs", "add_games", "min_probability", "target_odds", "value", "markets",
-                 "leagues", "teams", "avoid", "date_from", "date_to", "days_ahead", "style", "summary", "ignored"],
+    "required": ["intent", "reply", "max_legs", "add_games", "min_probability", "target_odds", "value",
+                 "max_per_market", "markets", "leagues", "teams", "avoid", "date_from", "date_to", "days_ahead", "style", "summary", "ignored"],
 }
 
 # A repeat of a recent identical request (same words, same slip on screen, same day) is answered from memory: the

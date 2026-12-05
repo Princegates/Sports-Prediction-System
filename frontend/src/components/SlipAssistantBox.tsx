@@ -41,6 +41,7 @@ const FOLLOW_UPS = [
   "Only the Premier League",
   "No draws",
   "Make it 20 odds",
+  "No market more than twice",
 ];
 
 /** "Describe your slip": a member types what they want, in their own words, and the AI reads it into the

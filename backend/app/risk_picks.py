@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.betcode.selection import AI_PICKS_LEAGUES, ConfidencePick, select_band_legs
+from app.betcode.selection import AI_PICKS_LEAGUES, AI_PICKS_MAX_PER_KIND, ConfidencePick, select_band_legs
 from app.db.models import AdminPick, Match
 from app.timeutil import utcnow
 
@@ -134,6 +134,8 @@ def _build(
             result = select_band_legs(
                 db, min_probability=low, max_probability=high, min_legs=MIN_LEGS, max_legs=MAX_LEGS,
                 leagues=AI_PICKS_LEAGUES, days_ahead=days, exclude_match_ids=exclude,
+                # Many kinds of bet, none more than twice -- not a slip of goal lines.
+                whole_catalog=True, max_per_kind=AI_PICKS_MAX_PER_KIND,
             )
             if len(result.legs) >= MIN_LEGS:
                 return result, days

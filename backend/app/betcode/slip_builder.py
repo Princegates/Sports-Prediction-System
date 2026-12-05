@@ -103,6 +103,8 @@ def _build(db: Session, settings: dict, *, user_salt: int | None = None) -> Conf
         exclude_match_ids=frozenset(settings.get("exclude_match_ids") or ()),
         exclude_legs=frozenset((_get(l, "match_id"), _get(l, "market")) for l in settings.get("exclude_legs") or ()),
         user_salt=user_salt,
+        # "No market more than twice": a hard limit every kind of slip keeps, even if it comes out shorter.
+        max_per_kind=settings.get("max_per_kind") or None,
     )
     if is_priced(settings):
         odds_args = {k: v for k, v in common.items() if k != "max_legs"}
@@ -132,7 +134,7 @@ def _build(db: Session, settings: dict, *, user_salt: int | None = None) -> Conf
 
 # Settings a fresh slip can be built from. Dates and exclusions belong to the moment the slip was made, so they
 # are dropped: a slip made "for Saturday" generates again over the coming days instead.
-_KEPT = ("max_legs", "min_probability", "target_odds", "prefer_value", "markets", "leagues", "teams", "avoid",
+_KEPT = ("max_legs", "min_probability", "target_odds", "prefer_value", "max_per_kind", "markets", "leagues", "teams", "avoid",
          "days_ahead", "feature_all_markets", "style")
 
 

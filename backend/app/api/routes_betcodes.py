@@ -161,6 +161,7 @@ def suggest(
         "markets": ", ".join(payload.markets[:6]) or "all (no market chosen)",
         **({"target_odds": payload.target_odds} if payload.target_odds else {}),
         **({"value": True} if payload.prefer_value else {}),
+        **({"max_per_kind": payload.max_per_kind} if payload.max_per_kind else {}),
         "leagues": ", ".join(payload.leagues[:5]) or "default leagues",
     })
     if priced_slip and pick.combined_odds is not None:
@@ -233,6 +234,7 @@ def slip_assistant(
         criteria=SlipRequestCriteriaOut(
             max_legs=c.get("max_legs"), min_probability=c.get("min_probability"),
             target_odds=c.get("target_odds"), prefer_value=bool(c.get("prefer_value")),
+            max_per_kind=c.get("max_per_kind"),
             markets=c.get("markets", []), leagues=c.get("leagues", []), teams=c.get("teams", []),
             avoid=[AvoidIn(**a) for a in c.get("avoid", [])],
             date_from=dt.date.fromisoformat(c["date_from"]) if c.get("date_from") else None,
