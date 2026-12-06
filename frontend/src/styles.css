@@ -8354,3 +8354,36 @@ table.admin-table {
     animation: none;
   }
 }
+
+/* "Join our free Telegram channel" (components/TelegramChannelLink.tsx): Telegram's own blue, so it reads as
+   Telegram at a glance; the note beside it wraps under the button on a phone. */
+.telegram-cta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: var(--space-4, 16px) 0;
+}
+
+.btn.telegram-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: #229ed9;
+  border-color: #229ed9;
+  color: #fff;
+  text-decoration: none;
+}
+
+.btn.telegram-btn:hover,
+.btn.telegram-btn:focus-visible {
+  background: #1c8bc0;
+  border-color: #1c8bc0;
+  color: #fff;
+}
+
+/* On the home page it sits under the centered free-picks slip, so it centers with it. */
+.landing-section .telegram-cta {
+  justify-content: center;
+  text-align: center;
+}

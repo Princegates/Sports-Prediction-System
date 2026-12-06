@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { fetchBranding, fetchLanding } from "../api";
 import { AIGenerationVideo } from "../components/AIGenerationVideo";
+import { TelegramChannelLink } from "../components/TelegramChannelLink";
 import { FixtureTeaserRow } from "../components/FixtureTeaserRow";
 import { FreePicksSlip } from "../components/FreePicksSlip";
 import { WinningSlipsGallery } from "../components/WinningSlipsGallery";
@@ -237,6 +238,7 @@ export function Welcome() {
       {freePicks.length > 0 && (
         <section className="landing-section">
           <FreePicksSlip picks={freePicks} trialDays={trialDays} />
+          <TelegramChannelLink note="Free picks every day, and every result posted -- wins and losses." />
           {channel && (
             <p className="meta" style={{ marginTop: "var(--space-3)" }}>
               <a href={channel} target="_blank" rel="noreferrer noopener">

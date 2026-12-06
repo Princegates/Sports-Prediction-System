@@ -21,6 +21,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import hmac
+import re
 import threading
 import time
 
@@ -422,6 +423,23 @@ def branding_endpoint(request: Request, db: Session = Depends(get_db)) -> Respon
     return Response(content=body, media_type="application/json", headers=headers)
 
 
+_TELEGRAM_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{3,31}$")
+
+
+def telegram_channel_url(channel: str) -> str:
+    """The public link to the Telegram channel saved for the bot (Settings -> Telegram channel), for the "Join our
+    Telegram channel" buttons: @soccaintel -> https://t.me/soccaintel. "" for a private channel (a numeric id has
+    no public link) or nothing saved."""
+
+    name = channel.strip()
+    for prefix in ("https://t.me/", "http://t.me/", "t.me/", "@"):
+        if name.lower().startswith(prefix):
+            name = name[len(prefix):]
+            break
+    name = name.strip("/")
+    return f"https://t.me/{name}" if _TELEGRAM_NAME.match(name) else ""
+
+
 def public_branding(db: Session) -> BrandingOut:
     """Site name and default look, readable before anyone logs in.
 
@@ -444,6 +462,7 @@ def public_branding(db: Session) -> BrandingOut:
         pricing_label=price_label,
         price_per_day=price_per_day,
         whatsapp_channel_url=str(values.get("whatsapp_channel_url") or ""),
+        telegram_channel_url=telegram_channel_url(str(values.get("telegram_channel") or "")),
         online_payments=payment_service.options(db)["enabled"],
         default_market_tab=str(values["default_market_tab"]),
         referral_enabled=bool(values["referral_enabled"]),

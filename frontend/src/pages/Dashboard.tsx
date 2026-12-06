@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { fetchFreePicks, fetchMostLikely, fetchTodaysPredictions, fetchWinningSlips } from "../api";
 import { leagueLabel, useLeague } from "../components/AppShell";
+import { TelegramChannelLink } from "../components/TelegramChannelLink";
 import { CardGridSkeleton } from "../components/LoadingSkeleton";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
@@ -211,6 +212,8 @@ export function Dashboard() {
       <section className="dashboard-wins">
         <WinningSlipsGallery slips={winningSlips} />
       </section>
+
+      <TelegramChannelLink note="Free picks and every result, straight to your phone." />
 
       {/* Neither branch below can render yet without knowing hasAccess --
           without this, every visit shows a blank gap under the hero for

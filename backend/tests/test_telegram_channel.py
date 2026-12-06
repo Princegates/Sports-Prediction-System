@@ -161,3 +161,18 @@ def test_the_settings_test_button_is_for_the_superadmin_only(db_session, bot_on,
     # The token is a secret: written, never read back.
     values = client.get("/api/admin/settings", headers=_headers(admin)).json()["values"]
     assert values.get("telegram_bot_token") != TOKEN
+
+
+@pytest.mark.parametrize("saved, link", [
+    ("@soccaintel", "https://t.me/soccaintel"),
+    ("soccaintel", "https://t.me/soccaintel"),
+    ("https://t.me/Socca_Intel/", "https://t.me/Socca_Intel"),
+    ("-1001234567890", ""),  # a private channel's id has no public link
+    ("", ""),
+])
+def test_the_site_links_to_the_channel_the_bot_posts_in(db_session, saved, link):
+    """The "Join our Telegram channel" buttons read the channel saved for the bot -- no second setting to keep in
+    step -- and show nothing for a private channel."""
+
+    app_settings.set_values(db_session, {"telegram_channel": saved})
+    assert client.get("/api/public/branding").json()["telegram_channel_url"] == link

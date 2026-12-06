@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { Login as LoginIcon, Menu, Close } from "./icons";
 import { useAuth } from "../lib/AuthContext";
+import { TelegramChannelLink } from "./TelegramChannelLink";
 import { ThemeToggle } from "./ThemeToggle";
 import { usePageMeta } from "../lib/pageMeta";
 
@@ -151,6 +152,7 @@ export function PublicShell({
             <Link to="/login">Redeem access code</Link>
             <Link to="/account-status">Check your access status</Link>
             <Link to="/login">Sign in</Link>
+            <TelegramChannelLink variant="link" />
           </div>
 
           <div className="public-footer-col">
