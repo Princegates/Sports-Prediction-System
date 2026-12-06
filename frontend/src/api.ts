@@ -972,8 +972,21 @@ export function fetchNotice(): Promise<SiteNotice> {
 /** Runs the confidence-based selection engine -- safest matches first, up
  * to a leg cap. No price, no target: the result is meant to be booked
  * directly with a betting site via bookPicks. */
-export function suggestPicks(criteria: SuggestCriteria): Promise<SuggestedPicks> {
-  return post("/api/betcodes/suggest", criteria);
+// Building a slip reads every game in the window (a wide search -- many leagues, two weeks, 30 games -- can be a
+// few hundred), so it gets longer than the usual 20 seconds, and a plain-words message if it still runs out.
+const SUGGEST_TIMEOUT_MS = 60_000;
+
+export async function suggestPicks(criteria: SuggestCriteria): Promise<SuggestedPicks> {
+  try {
+    return await post<SuggestedPicks>("/api/betcodes/suggest", criteria, SUGGEST_TIMEOUT_MS);
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("Request timed out")) {
+      throw new Error(
+        "Building this slip took too long. Try fewer leagues, a shorter date range or fewer games, then build it again.",
+      );
+    }
+    throw err;
+  }
 }
 
 /** A plain-English reason for one pick, from our own numbers for the match. */

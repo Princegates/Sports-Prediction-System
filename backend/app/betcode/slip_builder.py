@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import time
 
 from sqlalchemy.orm import Session
 
@@ -49,6 +50,9 @@ def is_priced(settings: dict) -> bool:
 
 FLOOR_OFFERS = (0.80, 0.75, 0.70, 0.65, 0.60, 0.55, 0.50)
 LONGEST_WINDOW = 14
+# Each alternative is a whole new build; past this many seconds the member gets the ones found so far rather than
+# a slip that takes too long to arrive at all.
+ALTERNATIVES_TIME_BUDGET_SECONDS = 5.0
 
 
 def build(db: Session, settings: dict, *, user_salt: int | None = None) -> ConfidencePick:
@@ -65,6 +69,7 @@ def build(db: Session, settings: dict, *, user_salt: int | None = None) -> Confi
 
 def _reach_the_count(db: Session, settings: dict, wanted: int, have: int, user_salt: int | None) -> list[dict]:
     out: list[dict] = []
+    started = time.monotonic()
     if not settings.get("date_from") and (settings.get("days_ahead") or 7) < LONGEST_WINDOW:
         longer = len(_build(db, {**settings, "days_ahead": LONGEST_WINDOW}, user_salt=user_salt).legs)
         if longer > have:
@@ -76,6 +81,8 @@ def _reach_the_count(db: Session, settings: dict, wanted: int, have: int, user_s
     for lower in FLOOR_OFFERS:
         if lower >= floor - 1e-9:
             continue
+        if time.monotonic() - started > ALTERNATIVES_TIME_BUDGET_SECONDS:
+            break
         got = len(_build(db, {**settings, "min_probability": lower}, user_salt=user_salt).legs)
         if got > have:
             best = (lower, got)

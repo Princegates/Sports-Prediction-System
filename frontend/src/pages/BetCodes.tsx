@@ -338,11 +338,14 @@ export function BetCodes() {
   const [previewError, setPreviewError] = useState<string | null>(null);
   // Which control started the run that failed, so the error shows right
   // under it instead of below the whole form, off the screen on a phone.
-  const [errorPlace, setErrorPlace] = useState<"preset" | "form">("form");
+  const [errorPlace, setErrorPlace] = useState<"preset" | "form" | "assistant">("form");
   const errorRef = useRef<HTMLDivElement | null>(null);
+  // Counts failed runs, so the page scrolls to the error every time -- even when it is the same message as the
+  // last one (keyed on the message alone, a repeated timeout showed nothing new and looked like nothing happened).
+  const [errorSeq, setErrorSeq] = useState(0);
   useEffect(() => {
     if (previewError) errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [previewError]);
+  }, [previewError, errorSeq]);
   const quota = useAIGenerationQuota();
   const [previewing, setPreviewing] = useState(false);
   // Set only when the current preview came from picks handed over by Guda
@@ -464,7 +467,7 @@ export function BetCodes() {
   async function runPreview(
     fetchPreview: () => Promise<SuggestedPicks>,
     resetExclusions: boolean,
-    place: "preset" | "form" = "form",
+    place: "preset" | "form" | "assistant" = "form",
   ) {
     setPreviewing(true);
     setPreviewError(null);
@@ -485,6 +488,7 @@ export function BetCodes() {
     } catch (e) {
       setPreview(null);
       setPreviewError(String(e instanceof Error ? e.message : e));
+      setErrorSeq((n) => n + 1);
     } finally {
       setPreviewing(false);
     }
@@ -673,7 +677,7 @@ export function BetCodes() {
           feature_all_markets: false, style: accumulator ? "accumulator" : undefined,
         }),
       true,
-      "preset",
+      "assistant",
     );
   }
 
@@ -714,7 +718,7 @@ export function BetCodes() {
         };
       },
       false,
-      "preset",
+      "assistant",
     );
   }
 
@@ -1012,6 +1016,12 @@ export function BetCodes() {
         getCurrent={currentSettings}
         onResult={runFromAssistant}
       />
+      {previewError && errorPlace === "assistant" && (
+        // Right under the box the request was typed in, where the member is looking.
+        <div ref={errorRef} style={{ marginTop: -8, marginBottom: 16 }}>
+          <ErrorState message={previewError} />
+        </div>
+      )}
       {maxPerKind != null && (
         <div className="filter-bar" style={{ marginBottom: 16 }} aria-label="Limit on repeating a kind of bet">
           <span className="meta">Mixing markets:</span>

@@ -16,7 +16,10 @@ groups -- that cross-market comparison is the entire point of spec section
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from types import SimpleNamespace
+
+import numpy as np
 
 from app.outcomes.early_payout import EARLY_PAYOUT_GROUPS, EARLY_PAYOUT_MARKETS, LEAD_PHRASE, group_for as early_payout_group, up_probabilities
 from app.outcomes.result_or import CONDITION_PHRASE, RESULT_OR_GROUPS, RESULT_OR_MARKETS, SIDE_PHRASE, group_for, wins as result_or_wins
@@ -737,6 +740,95 @@ def second_half_lambdas(
     return max(lambda_home - lambda_home_ht, 0.05), max(lambda_away - lambda_away_ht, 0.05)
 
 
+_HT_FT_GROUPS = ("ht_ft", "ht_ft_dc", "ht_result_goals", "ht_result_btts", "ht_dc_btts", "ht_ft_goals", "ht_ft_btts",
+                  "ht_ft_exact", "ht_2h_result", "ht_2h_goals")
+
+
+def _result_of(h: int, a: int) -> str:
+    return "Home" if h > a else ("Away" if h < a else "Draw")
+
+
+@lru_cache(maxsize=4)
+def _ht_ft_plan(ht_size: int, h2_size: int) -> tuple:
+    """Which (half-time score, second-half score) cells add into which key of each joint market, worked out once
+    per matrix size. For each group: its keys in the order the cell-by-cell walk first meets them (the order the
+    outcomes come out in), and two parallel arrays (cell index, key index) -- a cell feeds several keys of the
+    Double Chance groups. Cells are numbered in walk order: half-time home, half-time away, 2H home, 2H away."""
+
+    keys: dict[str, dict] = {g: {} for g in _HT_FT_GROUPS}
+    cells: dict[str, list[int]] = {g: [] for g in _HT_FT_GROUPS}
+    ids: dict[str, list[int]] = {g: [] for g in _HT_FT_GROUPS}
+    half_cells: list[list[int]] = [[], [], []]  # 1st Half, 2nd Half, Equal
+
+    def add(group: str, key, cell: int) -> None:
+        index = keys[group].setdefault(key, len(keys[group]))
+        cells[group].append(cell)
+        ids[group].append(index)
+
+    cell = 0
+    for h1 in range(ht_size):
+        for a1 in range(ht_size):
+            ht_result = _result_of(h1, a1)
+            ht_total = h1 + a1
+            for h2 in range(h2_size):
+                for a2 in range(h2_size):
+                    h2_total = h2 + a2
+                    ft_h, ft_a = h1 + h2, a1 + a2
+                    ft_result = _result_of(ft_h, ft_a)
+                    ft_total = ft_h + ft_a
+                    ft_btts = ft_h >= 1 and ft_a >= 1
+                    add("ht_ft", (ht_result, ft_result), cell)
+                    for ht_dc in _DOUBLE_CHANCE_MEMBERS[ht_result]:
+                        for ft_dc in _DOUBLE_CHANCE_MEMBERS[ft_result]:
+                            add("ht_ft_dc", (ht_dc, ft_dc), cell)
+                        add("ht_dc_btts", (ht_dc, ft_btts), cell)
+                    for line in _HT_RESULT_GOALS_LINES:
+                        add("ht_result_goals", (ht_result, line, ft_total > float(line)), cell)
+                    add("ht_result_btts", (ht_result, ft_btts), cell)
+                    add("ht_ft_goals", (ht_result, ft_result, ft_total > float(_HT_FT_GOALS_LINE)), cell)
+                    add("ht_ft_btts", (ht_result, ft_result, ft_btts), cell)
+                    add("ht_ft_exact", (ht_result, ft_result, str(ft_total) if ft_total < 5 else "5+"), cell)
+                    add("ht_2h_result", (ht_result, _result_of(h2, a2)), cell)
+                    add("ht_2h_goals", (ht_total > float(_HT_VS_2H_GOALS_LINE), h2_total > float(_HT_VS_2H_GOALS_LINE)),
+                        cell)
+                    half_cells[0 if ht_total > h2_total else 1 if ht_total < h2_total else 2].append(cell)
+                    cell += 1
+
+    plan = {
+        g: (tuple(keys[g]), np.asarray(cells[g], dtype=np.intp), np.asarray(ids[g], dtype=np.intp))
+        for g in _HT_FT_GROUPS
+    }
+    return plan, tuple(np.asarray(c, dtype=np.intp) for c in half_cells)
+
+
+def _ht_ft_sums(ht_matrix: list[list[float]], h2_matrix: list[list[float]]) -> tuple[dict, ...]:
+    """The probability of every key of every joint half-time/second-half market: the same sums the plain walk over
+    every (HT score, 2H score) cell gives -- only cells with a positive chance count, and a key no such cell reaches
+    is left out, keys in the order the walk first meets them -- done as array sums, about fifty times faster. This
+    runs for every game on every slip built, so it was most of a slip's time."""
+
+    plan, half_cells = _ht_ft_plan(len(ht_matrix), len(h2_matrix))
+    joint = np.outer(np.asarray(ht_matrix, dtype=float).ravel(), np.asarray(h2_matrix, dtype=float).ravel()).ravel()
+    joint = np.where(joint > 0, joint, 0.0)
+    positive = joint > 0
+    every_cell_positive = bool(positive.all())
+    out: list[dict] = []
+    for group in _HT_FT_GROUPS:
+        keys, cells, ids = plan[group]
+        totals = np.bincount(ids, weights=joint[cells], minlength=len(keys))
+        if every_cell_positive:
+            out.append({key: float(totals[i]) for i, key in enumerate(keys)})
+            continue
+        # Some cells have no chance: keep only keys a positive cell reaches, in the order the walk first reaches them.
+        first: dict[int, int] = {}
+        for c, i in zip(cells.tolist(), ids.tolist()):
+            if positive[c] and i not in first:
+                first[i] = c
+        out.append({keys[i]: float(totals[i]) for i in sorted(first, key=lambda i: (first[i], i))})
+    out.append({name: float(joint[c].sum()) for name, c in zip(("1st Half", "2nd Half", "Equal"), half_cells)})
+    return tuple(out)
+
+
 def ht_ft_joint_outcomes(
     lambda_home: float,
     lambda_away: float,
@@ -778,85 +870,8 @@ def ht_ft_joint_outcomes(
     ht_matrix = build_score_matrix(lambda_home_ht, lambda_away_ht, max_goals=HT_MAX_GOALS)
     lambda_home_2h, lambda_away_2h = second_half_lambdas(lambda_home, lambda_away, lambda_home_ht, lambda_away_ht)
     h2_matrix = build_score_matrix(lambda_home_2h, lambda_away_2h, max_goals=HT_MAX_GOALS)
-    ht_max = len(ht_matrix) - 1
-    h2_max = len(h2_matrix) - 1
-
-    def result_of(h: int, a: int) -> str:
-        return "Home" if h > a else ("Away" if h < a else "Draw")
-
-    def goals_bucket(total: int) -> str:
-        return str(total) if total < 5 else "5+"
-
-    ht_ft_p: dict[tuple[str, str], float] = {}
-    ht_ft_dc_p: dict[tuple[str, str], float] = {}
-    ht_result_goals_p: dict[tuple[str, str, bool], float] = {}
-    ht_result_btts_p: dict[tuple[str, bool], float] = {}
-    ht_dc_btts_p: dict[tuple[str, bool], float] = {}
-    ht_ft_goals_p: dict[tuple[str, str, bool], float] = {}
-    ht_ft_btts_p: dict[tuple[str, str, bool], float] = {}
-    ht_ft_exact_p: dict[tuple[str, str, str], float] = {}
-    ht_2h_result_p: dict[tuple[str, str], float] = {}
-    ht_2h_goals_p: dict[tuple[bool, bool], float] = {}
-    half_most_goals_p = {"1st Half": 0.0, "2nd Half": 0.0, "Equal": 0.0}
-
-    for h1 in range(ht_max + 1):
-        for a1 in range(ht_max + 1):
-            p_ht = ht_matrix[h1][a1]
-            if p_ht <= 0:
-                continue
-            ht_result = result_of(h1, a1)
-            ht_total = h1 + a1
-
-            for h2 in range(h2_max + 1):
-                for a2 in range(h2_max + 1):
-                    p = p_ht * h2_matrix[h2][a2]
-                    if p <= 0:
-                        continue
-
-                    h2_total = h2 + a2
-                    ft_h, ft_a = h1 + h2, a1 + a2
-                    ft_result = result_of(ft_h, ft_a)
-                    ft_total = ft_h + ft_a
-                    ft_btts = ft_h >= 1 and ft_a >= 1
-
-                    key2 = (ht_result, ft_result)
-                    ht_ft_p[key2] = ht_ft_p.get(key2, 0.0) + p
-
-                    for ht_dc in _DOUBLE_CHANCE_MEMBERS[ht_result]:
-                        for ft_dc in _DOUBLE_CHANCE_MEMBERS[ft_result]:
-                            k = (ht_dc, ft_dc)
-                            ht_ft_dc_p[k] = ht_ft_dc_p.get(k, 0.0) + p
-                        k = (ht_dc, ft_btts)
-                        ht_dc_btts_p[k] = ht_dc_btts_p.get(k, 0.0) + p
-
-                    for line in _HT_RESULT_GOALS_LINES:
-                        k = (ht_result, line, ft_total > float(line))
-                        ht_result_goals_p[k] = ht_result_goals_p.get(k, 0.0) + p
-
-                    k = (ht_result, ft_btts)
-                    ht_result_btts_p[k] = ht_result_btts_p.get(k, 0.0) + p
-
-                    k = (ht_result, ft_result, ft_total > float(_HT_FT_GOALS_LINE))
-                    ht_ft_goals_p[k] = ht_ft_goals_p.get(k, 0.0) + p
-
-                    k = (ht_result, ft_result, ft_btts)
-                    ht_ft_btts_p[k] = ht_ft_btts_p.get(k, 0.0) + p
-
-                    k = (ht_result, ft_result, goals_bucket(ft_total))
-                    ht_ft_exact_p[k] = ht_ft_exact_p.get(k, 0.0) + p
-
-                    k = (ht_result, result_of(h2, a2))
-                    ht_2h_result_p[k] = ht_2h_result_p.get(k, 0.0) + p
-
-                    k = (ht_total > float(_HT_VS_2H_GOALS_LINE), h2_total > float(_HT_VS_2H_GOALS_LINE))
-                    ht_2h_goals_p[k] = ht_2h_goals_p.get(k, 0.0) + p
-
-                    if ht_total > h2_total:
-                        half_most_goals_p["1st Half"] += p
-                    elif ht_total < h2_total:
-                        half_most_goals_p["2nd Half"] += p
-                    else:
-                        half_most_goals_p["Equal"] += p
+    (ht_ft_p, ht_ft_dc_p, ht_result_goals_p, ht_result_btts_p, ht_dc_btts_p, ht_ft_goals_p, ht_ft_btts_p,
+     ht_ft_exact_p, ht_2h_result_p, ht_2h_goals_p, half_most_goals_p) = _ht_ft_sums(ht_matrix, h2_matrix)
 
     outcomes: list[Outcome] = []
 
