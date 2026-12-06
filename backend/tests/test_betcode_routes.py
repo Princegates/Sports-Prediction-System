@@ -793,6 +793,8 @@ def test_booking_a_pick_is_audit_logged(db_session, auth_headers, upcoming_match
     assert entry.detail["sites"] == ["sportybet_gh"]
     assert entry.detail["status"] == "code_ready"
     assert entry.detail["legs"] == 1
+    (game,) = entry.detail["games"]
+    assert game["market"] == "Match Result" and game["selection"] == "Home Win"
 
 
 def test_my_codes_requires_authentication():

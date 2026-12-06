@@ -37,6 +37,29 @@ def test_an_ai_generation_search_is_recorded_with_what_was_asked_and_found(db_se
     assert entry.actor_email == "test-user@example.com" and entry.actor_user_id is not None
     assert entry.detail["max_legs"] == 3 and entry.detail["markets"] == "Match Result"
     assert entry.detail["legs"] >= 1
+    # The games themselves, so an admin can see what the member was given.
+    (game,) = entry.detail["games"][:1]
+    home, away = upcoming_match.home_team.name, upcoming_match.away_team.name
+    assert game["match"] == f"{home} vs {away}" and game["market"] == "Match Result"
+    assert game["selection"] and 0 < game["chance"] <= 1 and game["kickoff"] and game["league"]
+    assert len(entry.detail["games"]) == entry.detail["legs"]
+
+
+def test_a_random_slip_and_a_booked_code_record_their_games_too(db_session, auth_headers, upcoming_match):
+    client.post("/api/betcodes/suggest-random", json={}, headers=auth_headers)
+    (entry,) = _entries(db_session, "ai_generation.random")
+    assert len(entry.detail["games"]) == entry.detail["legs"]
+
+
+def test_at_most_thirty_games_are_kept_per_entry():
+    from types import SimpleNamespace
+
+    legs = [SimpleNamespace(home_team=f"H{i}", away_team=f"A{i}", league="L", kickoff=None, market="Match Result",
+                            selection="Home Win", model_probability=0.7, decimal_odds=1.4) for i in range(40)]
+    out = activity.games(legs)
+    assert len(out) == activity.MAX_LOGGED_GAMES == 30
+    assert out[0] == {"match": "H0 vs A0", "league": "L", "kickoff": None, "market": "Match Result",
+                      "selection": "Home Win", "chance": 0.7, "odds": 1.4}
 
 
 def test_the_random_slip_the_pick_explainer_and_saved_selections_are_recorded(db_session, auth_headers, upcoming_match):

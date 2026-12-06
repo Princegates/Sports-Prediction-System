@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { fetchAdminUsers, fetchAuditLog } from "../api";
 import type { AdminUser, AuditLogEntry } from "../types";
@@ -91,9 +91,50 @@ function describe(entry: AuditLogEntry): string | null {
       return s(d.match);
     case "selection.saved":
       return `${s(d.legs) ?? 0} pick${d.legs === 1 ? "" : "s"}`;
+    case "booking_code.generated": {
+      const sites = Array.isArray(d.sites) ? d.sites.join(", ") : s(d.sites);
+      return `${s(d.legs) ?? 0} game${d.legs === 1 ? "" : "s"} · ${sites ?? "--"} · ${String(d.status ?? "--").replace(/_/g, " ")}`;
+    }
     default:
       return null;
   }
+}
+
+/** One game on a slip a member built or booked, as recorded with the entry (see app.activity.games). */
+interface LoggedGame {
+  match: string;
+  league?: string | null;
+  kickoff?: string | null;
+  market: string;
+  selection: string;
+  chance?: number | null;
+  odds?: number | null;
+}
+
+function gamesOf(entry: AuditLogEntry): LoggedGame[] {
+  const games = entry.detail?.games;
+  return Array.isArray(games) ? (games as LoggedGame[]) : [];
+}
+
+/** The games themselves, under the entry's row: what the member was actually given. */
+function GamesList({ games }: { games: LoggedGame[] }) {
+  return (
+    <ol className="admin-audit-games">
+      {games.map((g, i) => (
+        <li key={i}>
+          <strong>{g.match}</strong>
+          <span className="meta">
+            {[g.league, g.kickoff ? new Date(g.kickoff).toLocaleString() : null].filter(Boolean).join(" · ")}
+          </span>
+          <span>
+            {g.market}: <strong>{g.selection}</strong>
+            {typeof g.chance === "number" && ` · ${Math.round(g.chance * 100)}%`}
+            {typeof g.odds === "number" && ` · @ ${g.odds.toFixed(2)}`}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
 }
 
 /** The full audit trail, filtered and paginated server-side -- the record
@@ -123,6 +164,15 @@ export function ActivityLog() {
   const [until, setUntil] = useState("");
   const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Entries whose games are shown (slips built, random slips, booked codes).
+  const [openGames, setOpenGames] = useState<Set<number>>(new Set());
+  const toggleGames = (id: number) =>
+    setOpenGames((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   useEffect(() => {
     fetchAdminUsers().then(setUsers).catch(() => setUsers([]));
@@ -294,8 +344,12 @@ export function ActivityLog() {
                 <td colSpan={6}>No entries match these filters.</td>
               </tr>
             )}
-            {visibleEntries.map((entry) => (
-              <tr key={entry.id}>
+            {visibleEntries.map((entry) => {
+              const games = gamesOf(entry);
+              const open = openGames.has(entry.id);
+              return (
+              <Fragment key={entry.id}>
+              <tr>
                 <td>{new Date(entry.created_at).toLocaleString()}</td>
                 <td>{entry.actor_email ?? "--"}</td>
                 <td>{ACTION_LABELS[entry.action] ?? entry.action}</td>
@@ -305,13 +359,32 @@ export function ActivityLog() {
                   {describe(entry) ??
                     (entry.detail
                     ? Object.entries(entry.detail)
-                        .filter(([, v]) => v !== null && v !== "")
+                        .filter(([k, v]) => k !== "games" && v !== null && v !== "")
                         .map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`)
                         .join(", ") || "--"
                     : "--")}
+                  {games.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn ghost admin-audit-games-toggle"
+                      aria-expanded={open}
+                      onClick={() => toggleGames(entry.id)}
+                    >
+                      {open ? "Hide games ▴" : `Show ${games.length} game${games.length === 1 ? "" : "s"} ▾`}
+                    </button>
+                  )}
                 </td>
               </tr>
-            ))}
+              {open && (
+                <tr className="admin-audit-games-row">
+                  <td colSpan={6}>
+                    <GamesList games={games} />
+                  </td>
+                </tr>
+              )}
+              </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>

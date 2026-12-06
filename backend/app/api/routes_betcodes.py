@@ -163,6 +163,7 @@ def suggest(
         **({"value": True} if payload.prefer_value else {}),
         **({"max_per_kind": payload.max_per_kind} if payload.max_per_kind else {}),
         "leagues": ", ".join(payload.leagues[:5]) or "default leagues",
+        "games": activity.games(pick.legs),
     })
     if priced_slip and pick.combined_odds is not None:
         # A slip built to a price carries each game's stored price; an ordinary one never does.
@@ -277,7 +278,7 @@ def suggest_random(
         exclude_match_ids=frozenset(payload.exclude_match_ids),
         exclude_legs=frozenset((leg.match_id, leg.market) for leg in payload.exclude_legs),
     )
-    activity.record(db, user, "ai_generation.random", {"legs": len(pick.legs)})
+    activity.record(db, user, "ai_generation.random", {"legs": len(pick.legs), "games": activity.games(pick.legs)})
     return SuggestedPicksOut(
         legs=_picked_legs_to_out(pick.legs),
         combined_probability=pick.combined_probability,
@@ -404,7 +405,7 @@ def book_picks(
             actor_email=user.email,
             action="booking_code.generated",
             target_user_id=user.id,
-            detail={"sites": payload.sites, "status": status, "legs": len(legs)},
+            detail={"sites": payload.sites, "status": status, "legs": len(legs), "games": activity.games(legs)},
         )
     )
     db.commit()

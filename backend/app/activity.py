@@ -49,6 +49,30 @@ _CATEGORY_PREFIXES: dict[str, tuple[str, ...]] = {
 CATEGORIES = ("accounts", "usage", "payments", "admin")
 
 
+MAX_LOGGED_GAMES = 30
+
+
+def games(legs) -> list[dict[str, Any]]:
+    """The games on a slip a member built or booked, for the admin's Activity Log: which match, the bet, our
+    chance and (on a price slip) the price -- names and numbers only, like everything else recorded here."""
+
+    out: list[dict[str, Any]] = []
+    for leg in list(legs)[:MAX_LOGGED_GAMES]:
+        kickoff = getattr(leg, "kickoff", None)
+        game: dict[str, Any] = {
+            "match": f"{leg.home_team} vs {leg.away_team}",
+            "league": leg.league,
+            "kickoff": kickoff.isoformat() if kickoff is not None else None,
+            "market": leg.market,
+            "selection": leg.selection,
+            "chance": round(float(leg.model_probability), 3),
+        }
+        if getattr(leg, "decimal_odds", None):
+            game["odds"] = leg.decimal_odds
+        out.append(game)
+    return out
+
+
 def record(db: Session, user: User, action: str, detail: dict[str, Any] | None = None) -> None:
     """Append one usage entry for ``user``. Never raises."""
 
