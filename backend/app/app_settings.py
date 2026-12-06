@@ -417,6 +417,16 @@ REGISTRY: tuple[SettingSpec, ...] = (
                 default=True),
 
     # --- Automatic refresh (GitHub) ----------------------------------------
+    SettingSpec("telegram_enabled", "bool", "social", "Post to the Telegram channel",
+                "Each time a new set of free picks goes up on the home page, the bot posts it to your channel, "
+                "and once all its games are over it posts how they did -- with a link back to the site. Only "
+                "the free picks everyone can already see are posted.", default=False),
+    SettingSpec("telegram_bot_token", "str", "social", "Bot token",
+                "From @BotFather in Telegram (/newbot). Add the bot to your channel as an admin that can post.",
+                secret=True),
+    SettingSpec("telegram_channel", "str", "social", "Channel",
+                "The channel's @username (for example @soccaintel), or its numeric id for a private channel.",
+                default=""),
     SettingSpec("github_dispatch_enabled", "bool", "automation", "Start the daily refresh from this server",
                 "Starts the daily refresh at 06:00 UTC and the weekly retrain on Mondays at 03:00 UTC "
                 "from this server, instead of waiting for GitHub's schedule, which starts hours late. "
@@ -461,6 +471,7 @@ GROUP_LABELS = {
     "betcode": "Booking codes",
     "assistant": "AI assistant",
     "markets": "Betting markets",
+    "social": "Telegram channel",
 }
 
 

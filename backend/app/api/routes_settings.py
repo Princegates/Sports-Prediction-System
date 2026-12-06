@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.timeutil import utcnow
-from app import app_settings, github_dispatch, mailer
+from app import app_settings, github_dispatch, mailer, telegram_channel
 from app.api.deps import get_db, require_superadmin
 from app.api.schemas import (
     BettingSiteCheckOut,
@@ -158,6 +158,17 @@ def send_test_email(
         sent=result.sent,
         detail=f"Sent to {to}." if result.sent else (result.error or "Unknown error."),
     )
+
+
+@router.post("/settings/test-telegram", response_model=TestGithubOut)
+def test_telegram_channel(
+    admin: User = Depends(require_superadmin), db: Session = Depends(get_db)
+) -> TestGithubOut:
+    """Sends one short message to the saved Telegram channel, so the token and channel are proven before the
+    first free picks depend on them. Never returns the token."""
+
+    ok, detail = telegram_channel.send_test(db)
+    return TestGithubOut(ok=ok, detail=detail)
 
 
 @router.post("/settings/test-github", response_model=TestGithubOut)

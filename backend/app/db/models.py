@@ -758,6 +758,22 @@ class PublicFreePickSet(Base):
     picks: Mapped[list] = mapped_column(JSON)
 
 
+class TelegramPost(Base):
+    """A message the Telegram channel bot has sent (app.telegram_channel): one per (kind, free-pick set), so each
+    set is announced once and its results posted once, whichever process runs the loop and however often."""
+
+    __tablename__ = "telegram_posts"
+    __table_args__ = (UniqueConstraint("kind", "ref_id", name="uq_telegram_posts_kind_ref"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # "free_picks" | "results"
+    kind: Mapped[str] = mapped_column(String(32))
+    # The PublicFreePickSet the message is about.
+    ref_id: Mapped[int] = mapped_column(Integer, index=True)
+    message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sent_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class WinningSlip(Base):
     """A screenshot of a won SportyBet slip, shown on the public home page,
     the member Dashboard and AI Picks (routes_public.winning_slips). Posted

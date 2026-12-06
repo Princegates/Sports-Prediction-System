@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { checkBettingSites, fetchSettings, fetchSystemStatus, saveSettings, sendTestEmail, testGithubConnection, testHubtelKeys } from "../api";
+import { checkBettingSites, fetchSettings, fetchSystemStatus, saveSettings, sendTestEmail, testGithubConnection, testHubtelKeys, testTelegramChannel } from "../api";
 import { ACCENT_PROFILES } from "../lib/accentProfiles";
 import { CopyButton } from "../components/CopyButton";
 import { ErrorState } from "../components/ErrorState";
@@ -11,7 +11,8 @@ type Draft = Record<string, string | number | boolean>;
 /** Groups in the order an operator actually needs them: turn email on, set
  *  how access works, make it look right, and only then touch the model. */
 const GROUP_ORDER = [
-  "data", "email", "access", "payments", "automation", "appearance", "notice", "picks", "markets", "model", "betcode", "assistant",
+  "data", "email", "access", "payments", "automation", "social", "appearance", "notice", "picks", "markets", "model", "betcode",
+  "assistant",
 ];
 
 const GROUP_NOTES: Record<string, string> = {
@@ -24,6 +25,8 @@ const GROUP_NOTES: Record<string, string> = {
     "Lets members pay with mobile money or card through Hubtel. Nothing shows until it's switched on and the credentials are filled in. Admin-issued access codes keep working either way.",
   automation:
     "GitHub's own schedule starts the daily refresh hours late. With this on, this server starts it on time instead (06:00 UTC daily, plus the weekly retrain on Mondays at 03:00 UTC). GitHub's schedule stays on as a backup and skips a run this server already started. Every start is recorded in the Activity Log.",
+  social:
+    "Free followers for the site: a bot posts the home page's free picks to your Telegram channel and, once the games are over, how they did -- each with a link back here. To set up: in Telegram, message @BotFather, send /newbot and copy the token it gives you; create a public channel; add the bot to the channel as an admin that can post messages. Then enter the token and the channel's @username below, save, and send a test message.",
   appearance: "Theme and accent color for the whole platform -- there's no per-user override.",
   notice: "A dismissible banner shown on the Dashboard to every signed-in account — for an outage, a new league going live, or anything else worth a heads-up.",
   picks: "Feature outcomes from a match's Markets tab to promote them on every Dashboard.",
@@ -96,6 +99,8 @@ export function Settings() {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
   const [githubTesting, setGithubTesting] = useState(false);
+  const [telegramTesting, setTelegramTesting] = useState(false);
+  const [telegramResult, setTelegramResult] = useState<{ ok: boolean; detail: string } | null>(null);
   const [githubResult, setGithubResult] = useState<{ ok: boolean; detail: string } | null>(null);
   const [hubtelTesting, setHubtelTesting] = useState(false);
   const [hubtelResult, setHubtelResult] = useState<HubtelKeyCheck | null>(null);
@@ -194,6 +199,18 @@ export function Settings() {
       setHubtelError(String(e instanceof Error ? e.message : e));
     } finally {
       setHubtelTesting(false);
+    }
+  }
+
+  async function handleTestTelegram() {
+    setTelegramTesting(true);
+    setTelegramResult(null);
+    try {
+      setTelegramResult(await testTelegramChannel());
+    } catch (err) {
+      setTelegramResult({ ok: false, detail: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setTelegramTesting(false);
     }
   }
 
@@ -392,6 +409,20 @@ export function Settings() {
               {githubResult && (
                 <span className={githubResult.ok ? "setting-help" : "auth-error"} role="status">
                   {githubResult.detail}
+                </span>
+              )}
+            </div>
+          )}
+
+          {group === "social" && (
+            <div style={{ marginTop: 14, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              <button type="button" className="btn btn-secondary" onClick={handleTestTelegram} disabled={telegramTesting || dirty}>
+                {telegramTesting ? "Sending…" : "Send a test message"}
+              </button>
+              {dirty && <span className="setting-help">Save your changes first — the test uses what's saved.</span>}
+              {telegramResult && (
+                <span className={telegramResult.ok ? "setting-help" : "auth-error"} role="status">
+                  {telegramResult.detail}
                 </span>
               )}
             </div>

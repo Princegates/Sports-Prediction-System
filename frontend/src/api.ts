@@ -941,6 +941,11 @@ export function testHubtelKeys(): Promise<HubtelKeyCheck> {
   return post("/api/admin/settings/test-hubtel", {});
 }
 
+/** Sends one short message to the saved Telegram channel (Settings -> Telegram channel). */
+export function testTelegramChannel(): Promise<{ ok: boolean; detail: string }> {
+  return post("/api/admin/settings/test-telegram", {});
+}
+
 export function testGithubConnection(): Promise<{ ok: boolean; detail: string }> {
   return post("/api/admin/settings/test-github", {});
 }
