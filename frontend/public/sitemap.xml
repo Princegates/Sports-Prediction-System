@@ -379,6 +379,11 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://soccaintel.com/predict/80545-rayo-vallecano-vs-athletic-club</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://soccaintel.com/predict/19932-preston-north-end-fc-vs-portsmouth-fc</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -594,6 +599,11 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://soccaintel.com/predict/4336-elche-cf-vs-sevilla-fc</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://soccaintel.com/predict/12856-academico-de-viseu-fc-vs-fc-arouca</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -635,6 +645,11 @@
   </url>
   <url>
     <loc>https://soccaintel.com/predict/16758-alanyaspor-vs-samsunspor</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/4335-levante-ud-vs-deportivo-alaves</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
@@ -810,6 +825,11 @@
   </url>
   <url>
     <loc>https://soccaintel.com/predict/26107-af-elbasani-vs-skenderbeu-korce</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/21822-villarreal-cf-vs-rayo-vallecano</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
@@ -1069,6 +1089,11 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://soccaintel.com/predict/4332-malaga-cf-vs-fc-barcelona</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://soccaintel.com/predict/47417-fc-levadia-tallinn-vs-asteras-tripolis</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -1249,6 +1274,11 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://soccaintel.com/predict/4338-real-betis-balompie-vs-real-racing-club-de-santander</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://soccaintel.com/predict/22177-gil-vicente-vs-sporting-cp</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -1285,6 +1315,11 @@
   </url>
   <url>
     <loc>https://soccaintel.com/predict/16762-rizespor-vs-basaksehir</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/24951-club-atletico-de-madrid-vs-valencia-cf</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
@@ -1384,6 +1419,11 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://soccaintel.com/predict/4334-rc-deportivo-la-coruna-vs-athletic-club</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://soccaintel.com/predict/46089-st-joseph-s-fc-vs-lincoln-red-imps-fc</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -1414,11 +1454,6 @@
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://soccaintel.com/predict/21824-real-madrid-cf-vs-ca-osasuna</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://soccaintel.com/predict/16763-fenerbahce-vs-trabzonspor</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -1429,27 +1464,12 @@
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://soccaintel.com/predict/24951-club-atletico-de-madrid-vs-valencia-cf</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/21822-villarreal-cf-vs-rayo-vallecano</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://soccaintel.com/predict/29938-qarabag-vs-zira</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
     <loc>https://soccaintel.com/predict/29939-qabala-vs-kapaz</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/21823-espanyol-vs-rc-celta-de-vigo</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
@@ -1475,36 +1495,6 @@
   </url>
   <url>
     <loc>https://soccaintel.com/predict/21992-fc-twente-vs-sparta-rotterdam</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/4332-malaga-cf-vs-fc-barcelona</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/4334-rc-deportivo-la-coruna-vs-athletic-club</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/4335-levante-ud-vs-deportivo-alaves</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/4336-elche-cf-vs-sevilla-fc</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/4338-real-betis-balompie-vs-real-racing-club-de-santander</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/4339-real-sociedad-de-futbol-vs-getafe-cf</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
@@ -1604,6 +1594,11 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://soccaintel.com/predict/4339-real-sociedad-de-futbol-vs-getafe-cf</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://soccaintel.com/predict/12859-vitoria-guimaraes-vs-fc-alverca</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -1644,6 +1639,11 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://soccaintel.com/predict/21824-real-madrid-cf-vs-ca-osasuna</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://soccaintel.com/predict/12863-fc-porto-vs-cf-estrela-da-amadora</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -1680,6 +1680,11 @@
   </url>
   <url>
     <loc>https://soccaintel.com/predict/6608-juventus-fc-vs-ac-monza</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/21823-espanyol-vs-rc-celta-de-vigo</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
@@ -1854,6 +1859,11 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://soccaintel.com/predict/4350-sevilla-fc-vs-real-racing-club-de-santander</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://soccaintel.com/predict/6612-us-sassuolo-calcio-vs-parma-calcio-1913</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -1990,6 +2000,11 @@
   </url>
   <url>
     <loc>https://soccaintel.com/predict/26108-skenderbeu-korce-vs-partizani</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/21825-valencia-cf-vs-espanyol</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
@@ -2139,6 +2154,11 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://soccaintel.com/predict/4345-ca-osasuna-vs-villarreal-cf</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://soccaintel.com/predict/14719-fortuna-sittard-vs-sparta-rotterdam</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -2259,6 +2279,11 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://soccaintel.com/predict/4346-fc-barcelona-vs-real-sociedad-de-futbol</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://soccaintel.com/predict/16770-genclerbirligi-s-k-vs-corum-fk</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -2290,6 +2315,11 @@
   </url>
   <url>
     <loc>https://soccaintel.com/predict/77421-fc-thun-vs-sioni</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/21826-rayo-vallecano-vs-malaga-cf</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
@@ -2354,6 +2384,11 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://soccaintel.com/predict/24953-rc-celta-de-vigo-vs-club-atletico-de-madrid</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://soccaintel.com/predict/46094-lynx-vs-glacis-united</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -2414,62 +2449,12 @@
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://soccaintel.com/predict/24953-rc-celta-de-vigo-vs-club-atletico-de-madrid</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/21826-rayo-vallecano-vs-malaga-cf</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/21825-valencia-cf-vs-espanyol</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://soccaintel.com/predict/22180-sporting-cp-vs-gd-estoril</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
     <loc>https://soccaintel.com/predict/22178-sporting-braga-vs-academico-de-viseu-fc</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/4341-athletic-club-vs-real-betis-balompie</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/4342-getafe-cf-vs-levante-ud</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/4343-deportivo-alaves-vs-elche-cf</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/4345-ca-osasuna-vs-villarreal-cf</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/4346-fc-barcelona-vs-real-sociedad-de-futbol</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/4349-rc-deportivo-la-coruna-vs-real-madrid-cf</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/4350-sevilla-fc-vs-real-racing-club-de-santander</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
@@ -2519,6 +2504,16 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://soccaintel.com/predict/4342-getafe-cf-vs-levante-ud</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/4343-deportivo-alaves-vs-elche-cf</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://soccaintel.com/predict/33221-kvc-westerlo-vs-gent</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -2544,6 +2539,11 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://soccaintel.com/predict/4349-rc-deportivo-la-coruna-vs-real-madrid-cf</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://soccaintel.com/predict/16773-trabzonspor-vs-kocaelispor</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -2560,6 +2560,11 @@
   </url>
   <url>
     <loc>https://soccaintel.com/predict/2060-chelsea-fc-vs-aston-villa-fc</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/4341-athletic-club-vs-real-betis-balompie</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
