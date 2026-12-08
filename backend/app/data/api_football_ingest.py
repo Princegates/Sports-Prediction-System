@@ -308,6 +308,31 @@ def _parse_kickoff(raw: str) -> dt.datetime:
     return parsed
 
 
+def _halftime(row: dict) -> tuple[int, int] | None:
+    """The half-time score API-Football sends with a fixture (``score.halftime``), or None before half-time or
+    when the provider has none."""
+
+    half = ((row.get("score") or {}).get("halftime")) or {}
+    home, away = half.get("home"), half.get("away")
+    if isinstance(home, int) and isinstance(away, int):
+        return home, away
+    return None
+
+
+def store_halftime(match: Match, row: dict) -> bool:
+    """Keeps the half-time score from a provider row on a match that has none yet. Settling a "1st Half" or
+    "2nd Half" leg needs it (the second half is full time less half time); without it such a leg stayed
+    "unresolved". Returns whether anything changed."""
+
+    if match.ht_home_score is not None and match.ht_away_score is not None:
+        return False
+    half = _halftime(row)
+    if half is None:
+        return False
+    match.ht_home_score, match.ht_away_score = half
+    return True
+
+
 def import_fixtures(
     db: Session,
     client: ApiFootballClient,
@@ -451,6 +476,8 @@ def import_fixtures(
                 away_score=goals.get("away") if finished else None,
                 api_fixture_id=api_fixture_id,
             )
+            if finished:
+                store_halftime(match, row)
             db.add(match)
             report.inserted += 1
             if not finished:
@@ -475,6 +502,9 @@ def import_fixtures(
             match.away_score = goals.get("away")
             match.status = "FINISHED"
             report.updated += 1
+        if finished:
+            # Also fills in a recent result stored before half-time scores were kept.
+            store_halftime(match, row)
 
     # One provider fixture is one match. Before the Madrid/Milan name fixes an
     # import could attach a fixture to the wrong club (Atletico's matches
@@ -740,6 +770,7 @@ class LiveSyncReport:
     finished: int = 0
     stuck_checked: int = 0
     stuck_resolved: int = 0
+    halftimes_filled: int = 0
     skipped_no_match: list[str] = field(default_factory=list)
     requests_used: int = 0
     # True when no tracked match was anywhere near being in play, so the
@@ -751,6 +782,66 @@ class LiveSyncReport:
 # in-play projection is meaningful. FT/AET/PEN are handled separately, as a
 # transition to record rather than a state to skip.
 _NON_PLAYING_STATUSES = {"PST", "CANC", "ABD", "AWD", "WO", "TBD", "SUSP", "INT"}
+
+
+HALFTIME_LOOKBACK = dt.timedelta(days=10)
+HALFTIME_BATCH = 20  # API-Football's most fixture ids per request
+
+
+def matches_missing_halftime(db: Session, *, now: dt.datetime | None = None) -> list[Match]:
+    """Finished matches, played in the last HALFTIME_LOOKBACK, whose half-time score is missing while a settled
+    pick's leg on them is "unresolved" -- an AI Pick, a member's booked code or a featured pick. At most
+    HALFTIME_BATCH, the most recent first."""
+
+    from app.db.models import AdminPick, BookingSlip, FeaturedPick  # local: models import nothing from here
+
+    now = now or utcnow()
+    since = now - HALFTIME_LOOKBACK
+    wanted: set[int] = set()
+    for model in (AdminPick, BookingSlip):
+        for legs, results in db.execute(
+            select(model.legs, model.leg_results).where(model.result == "unresolved", model.settled_at >= since)
+        ):
+            for leg, result in zip(legs or [], results or []):
+                if result == "unresolved":
+                    wanted.add(leg["match_id"])
+    wanted.update(db.execute(
+        select(FeaturedPick.match_id).where(FeaturedPick.result == "unresolved", FeaturedPick.settled_at >= since)
+    ).scalars())
+    if not wanted:
+        return []
+    return list(db.execute(
+        select(Match)
+        .where(
+            Match.id.in_(wanted), Match.status == "FINISHED", Match.api_fixture_id.is_not(None),
+            Match.ht_home_score.is_(None), Match.date >= since,
+        )
+        .order_by(Match.date.desc())
+        .limit(HALFTIME_BATCH)
+    ).scalars())
+
+
+def fill_missing_halftimes(db: Session, client: ApiFootballClient, *, now: dt.datetime | None = None) -> int:
+    """Half-time scores a settled pick is still waiting on: a "1st Half"/"2nd Half" leg on a match that finished
+    before half-time scores were kept (or whose half-time a poll missed) stays "unresolved" until one arrives.
+    One request covers up to HALFTIME_BATCH such matches, and none is made when there are none. Returns how many
+    were filled in."""
+
+    missing = matches_missing_halftime(db, now=now)
+    if not missing:
+        return 0
+    try:
+        rows = client.get("fixtures", {"ids": "-".join(str(m.api_fixture_id) for m in missing)})
+    except (ApiFootballError, QuotaExceeded):
+        return 0
+    rows_by_id = {(r.get("fixture") or {}).get("id"): r for r in rows}
+    filled = 0
+    for match in missing:
+        row = rows_by_id.get(match.api_fixture_id)
+        if row is not None and store_halftime(match, row):
+            filled += 1
+    db.commit()
+    return filled
 
 
 def sync_live_matches(db: Session, client: ApiFootballClient) -> LiveSyncReport:
@@ -824,6 +915,7 @@ def sync_live_matches(db: Session, client: ApiFootballClient) -> LiveSyncReport:
                 match.away_score = goals.get("away")
                 match.live_synced_at = None
                 report.finished += 1
+            store_halftime(match, row)
             continue
 
         if status_short in _NON_PLAYING_STATUSES:
@@ -909,10 +1001,13 @@ def sync_live_matches(db: Session, client: ApiFootballClient) -> LiveSyncReport:
         match.status = "FINISHED"
         match.home_score = goals.get("home")
         match.away_score = goals.get("away")
+        store_halftime(match, fixture_row)
         match.live_synced_at = None
         report.finished += 1
         report.stuck_resolved += 1
         db.commit()
+
+    report.halftimes_filled = fill_missing_halftimes(db, client, now=now)
 
     report.requests_used = client.quota.used_this_run
     db.commit()
@@ -975,14 +1070,16 @@ def run_live_sync_from_settings(db: Session) -> LiveSyncReport | None:
     key = str(values.get("api_football_key") or "")
     if not key:
         return None
-    if not live_poll_due(db):
-        return LiveSyncReport(idle=True)
+    def client() -> ApiFootballClient:
+        return ApiFootballClient(
+            key,
+            host=str(values.get("api_football_host") or "v3.football.api-sports.io"),
+            daily_budget=int(values.get("api_football_daily_budget") or 7500),
+            per_minute=int(values.get("api_football_per_minute") or 300),
+        )
 
-    daily_budget = int(values.get("api_football_daily_budget") or 7500)
-    client = ApiFootballClient(
-        key,
-        host=str(values.get("api_football_host") or "v3.football.api-sports.io"),
-        daily_budget=daily_budget,
-        per_minute=int(values.get("api_football_per_minute") or 300),
-    )
-    return sync_live_matches(db, client)
+    if not live_poll_due(db):
+        # Nothing in play: no live board to pay for, but a settled pick may still be waiting on a half-time score.
+        filled = fill_missing_halftimes(db, client()) if matches_missing_halftime(db) else 0
+        return LiveSyncReport(idle=True, halftimes_filled=filled)
+    return sync_live_matches(db, client())

@@ -9,10 +9,13 @@ turns on.
 
 Settlement is lazy and one-way: it runs whenever a pick is read (list/
 detail endpoints call ``settle_*`` before serializing), and once a pick
-has left "pending" it is never re-graded automatically -- a Super Admin's
+is won or lost it is never re-graded automatically -- a Super Admin's
 manual correction (routes_admin.set_admin_pick_result) is the only way
 to change a settled result, so a frozen history never silently shifts
-under a viewer who already saw it.
+under a viewer who already saw it. The one exception is "unresolved",
+which only means "not gradable yet" (a half-time score still to come):
+for REGRADE_UNRESOLVED_FOR it is graded again on read, and becomes won or
+lost as soon as it can.
 """
 
 from __future__ import annotations
@@ -38,6 +41,16 @@ RESULT_PENDING = "pending"
 RESULT_WON = "won"
 RESULT_LOST = "lost"
 RESULT_UNRESOLVED = "unresolved"
+
+# An "unresolved" pick is looked at again for this long after it settled: a "1st Half"/"2nd Half" leg is
+# unresolved only until the match's half-time score arrives (api_football_ingest fills in the ones a settled
+# pick is waiting on), and then it grades like any other. A result an admin set by hand is won/lost/pending,
+# never touched here.
+REGRADE_UNRESOLVED_FOR = dt.timedelta(days=10)
+
+
+def _regradable(result: str, settled_at: dt.datetime | None) -> bool:
+    return result == RESULT_UNRESOLVED and settled_at is not None and settled_at >= utcnow() - REGRADE_UNRESOLVED_FOR
 
 
 def _grade_legs(db: Session, legs: list[dict]) -> list[str] | None:
@@ -85,13 +98,16 @@ def _settle(db: Session, pick: AdminPick | BookingSlip) -> bool:
     it just reached a terminal state. Returns whether anything changed --
     the caller is responsible for ``db.commit()``."""
 
-    if pick.result != RESULT_PENDING:
-        return False  # already settled (or marked unresolved) -- frozen for good
+    regrade = _regradable(pick.result, pick.settled_at)
+    if pick.result != RESULT_PENDING and not regrade:
+        return False  # already settled -- frozen for good
 
     leg_results = _grade_legs(db, pick.legs)
     overall = _overall_result(leg_results)
     if overall == RESULT_PENDING:
         return False  # still waiting on at least one match to finish
+    if regrade and overall == RESULT_UNRESOLVED:
+        return False  # still waiting on what it was waiting on (a half-time score)
 
     pick.leg_results = leg_results
     pick.result = overall
@@ -113,7 +129,8 @@ def settle_featured_pick(db: Session, pick: FeaturedPick) -> bool:
     AdminPick/BookingSlip: no "any leg lost fails the whole combo" case,
     just one outcome graded once its one match finishes."""
 
-    if pick.result != RESULT_PENDING:
+    regrade = _regradable(pick.result, pick.settled_at)
+    if pick.result != RESULT_PENDING and not regrade:
         return False
 
     match = db.get(Match, pick.match_id)
@@ -128,6 +145,8 @@ def settle_featured_pick(db: Session, pick: FeaturedPick) -> bool:
         ht_home_score=match.ht_home_score,
         ht_away_score=match.ht_away_score,
     )
+    if verdict is None and regrade:
+        return False
     pick.result = RESULT_WON if verdict is True else RESULT_LOST if verdict is False else RESULT_UNRESOLVED
     pick.settled_at = utcnow()
     return True

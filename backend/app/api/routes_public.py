@@ -285,6 +285,12 @@ def admin_pick_track_record(db: Session = Depends(get_db)) -> AdminPickTrackReco
             if settle_featured_pick(db, pick):
                 settled.append(pick)
 
+    # An "unresolved" pick may be gradable now (its half-time score arrived since): grade it again.
+    for pick in settled:
+        if pick.result == "unresolved":
+            regrade = settle_admin_pick if isinstance(pick, AdminPick) else settle_featured_pick
+            regrade(db, pick)
+
     if settled:
         db.commit()
 

@@ -105,6 +105,8 @@ def _run_live_sync_once() -> float:
     db = SessionLocal()
     try:
         report = run_live_sync_from_settings(db)
+        if report is not None and report.halftimes_filled:
+            logger.info("Live sync: filled in %d half-time score(s) a settled pick was waiting on", report.halftimes_filled)
         if report is None or report.idle:
             return _seconds_until_next_kickoff_window(db, LIVE_WINDOW_BEFORE_KICKOFF, LIVE_SYNC_INTERVAL_SECONDS)
     except (ApiFootballError, QuotaExceeded) as exc:
