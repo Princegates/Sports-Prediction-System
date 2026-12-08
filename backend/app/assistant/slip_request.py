@@ -120,8 +120,20 @@ def _clean_avoid(items: object, notes: list[str] | None = None) -> list[dict]:
     return out[:MAX_AVOID]
 
 
+# How far back a match's competition still counts as one we have (a cup between seasons stays known).
+LEAGUE_LOOKBACK = dt.timedelta(days=400)
+
+
 def league_names(db: Session) -> list[str]:
-    return sorted({lg for lg in db.execute(select(Team.league).distinct()).scalars() if lg})
+    """Every competition a slip can be built from: the clubs' own leagues, and every competition a recent or
+    upcoming match is in. The second matters for the European cups: a Champions League club's own league is its
+    domestic one, so the clubs alone never named the Champions League, and asking for it was answered "we don't
+    have that league"."""
+
+    clubs = {lg for lg in db.execute(select(Team.league).distinct()).scalars() if lg}
+    since = utcnow() - LEAGUE_LOOKBACK
+    played = {lg for lg in db.execute(select(Match.league).where(Match.date >= since).distinct()).scalars() if lg}
+    return sorted(clubs | played)
 
 
 INTENTS = ("build", "refine", "again", "question", "other")

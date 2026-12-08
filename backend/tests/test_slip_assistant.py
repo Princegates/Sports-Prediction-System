@@ -541,3 +541,30 @@ def test_a_repeat_of_a_recent_identical_request_is_answered_from_memory(db_sessi
     assert other.provider == "claude"
     app_settings.set_values(db_session, {"slip_assistant_claude_model": "claude-opus-5-5"})
     assert slip_request.understand(db_session, "seven games", user_id=auth_user.id).provider == "claude"
+
+
+def test_a_european_cup_is_a_league_the_assistant_knows(db_session):
+    """Champions League clubs belong to their domestic leagues, so the clubs alone never named the cup: asking
+    for "Champions League games today" was answered "We don't have the league UEFA Champions League"."""
+
+    import datetime as dt
+
+    from app.assistant import slip_request
+    from app.db.models import Match, Team
+    from app.timeutil import utcnow
+
+    home = Team(name="Arsenal", league="English Premier League", aliases=[])
+    away = Team(name="Bayern Munich", league="German Bundesliga", aliases=[])
+    db_session.add_all([home, away])
+    db_session.commit()
+    db_session.add(Match(league="UEFA Champions League", season="2026", date=utcnow() + dt.timedelta(hours=5),
+                         home_team_id=home.id, away_team_id=away.id, status="SCHEDULED"))
+    db_session.commit()
+
+    assert "UEFA Champions League" in slip_request.league_names(db_session)
+    out = slip_request.sanitise(
+        {"intent": "build", "leagues": ["UEFA Champions League"], "summary": "Champions League today"},
+        db_session, dt.date.today(),
+    )
+    assert out.criteria["leagues"] == ["UEFA Champions League"]
+    assert not any("don't have" in n for n in out.notes)
