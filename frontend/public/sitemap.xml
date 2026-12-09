@@ -249,86 +249,6 @@
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://soccaintel.com/predict/19924-blackburn-rovers-fc-vs-norwich-city-fc</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/19925-west-bromwich-albion-fc-vs-cardiff-city-fc</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/19926-wrexham-afc-vs-charlton-athletic-fc</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/19928-swansea-city-afc-vs-bolton-wanderers-fc</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/19929-queens-park-rangers-fc-vs-wolverhampton-wanderers-fc</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/25046-millwall-fc-vs-sheffield-utd</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/62847-larne-vs-dungannon-swifts</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/22273-as-roma-vs-sporting-cp</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/10739-manchester-united-fc-vs-rb-leipzig</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/10740-aston-villa-fc-vs-paris-saint-germain</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/10741-fc-barcelona-vs-manchester-city-fc</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/19930-birmingham-city-fc-vs-watford-fc</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/19931-west-ham-united-fc-vs-middlesbrough-fc</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/80252-fc-bayern-munchen-vs-slavia-praha</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/80253-ssc-napoli-vs-club-brugge-kv</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/80254-aek-athens-fc-vs-galatasaray</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://soccaintel.com/predict/61564-sutjeska-vs-buducnost-podgorica</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -1399,6 +1319,11 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://soccaintel.com/predict/26103-partizani-vs-vora</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://soccaintel.com/predict/26106-vllaznia-shkoder-vs-egnatia-rrogozhine</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -1570,11 +1495,6 @@
   </url>
   <url>
     <loc>https://soccaintel.com/predict/47421-paok-vs-panathinaikos</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/26103-partizani-vs-vora</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
