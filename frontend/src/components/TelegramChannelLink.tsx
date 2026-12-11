@@ -29,9 +29,27 @@ function TelegramIcon() {
 
 /** "Join our free Telegram channel" -- the channel the bot posts the free picks and their results in (Admin ->
  * Settings -> Telegram channel). Shows nothing until a public channel is saved there. ``variant``: a full button
- * with an optional ``note`` beside it (home page, Dashboard) or a plain link (the footer). */
-export function TelegramChannelLink({ variant = "button", note }: { variant?: "button" | "link"; note?: string }) {
+ * with an optional ``note`` beside it (home page), a plain link (the footer), or a slim dismissible bar (the top
+ * of every member page). */
+const STRIP_DISMISSED_KEY = "telegram_strip_dismissed";
+
+function stripDismissed(): boolean {
+  try {
+    return sessionStorage.getItem(STRIP_DISMISSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function TelegramChannelLink({
+  variant = "button",
+  note,
+}: {
+  variant?: "button" | "link" | "strip";
+  note?: string;
+}) {
   const [url, setUrl] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState(() => variant === "strip" && stripDismissed());
 
   useEffect(() => {
     let live = true;
@@ -41,7 +59,40 @@ export function TelegramChannelLink({ variant = "button", note }: { variant?: "b
     };
   }, []);
 
-  if (!url) return null;
+  if (!url || dismissed) return null;
+  if (variant === "strip") {
+    // The slim bar at the top of every member page, under the news ticker: hidden for the rest of the visit once
+    // closed, like the ticker.
+    return (
+      <section className="telegram-strip" aria-label="Our Telegram channel">
+        <span className="telegram-strip-icon">
+          <TelegramIcon />
+        </span>
+        <span className="telegram-strip-text">
+          <strong>Free picks on Telegram</strong>
+          <span className="telegram-strip-note"> -- every day, with every result posted, wins and losses.</span>
+        </span>
+        <a className="telegram-strip-join" href={url} target="_blank" rel="noreferrer noopener">
+          Join<span className="telegram-strip-join-more"> the channel</span>
+        </a>
+        <button
+          type="button"
+          className="telegram-strip-close"
+          aria-label="Hide the Telegram bar"
+          onClick={() => {
+            setDismissed(true);
+            try {
+              sessionStorage.setItem(STRIP_DISMISSED_KEY, "1");
+            } catch {
+              // private mode: it just shows again next page load
+            }
+          }}
+        >
+          ×
+        </button>
+      </section>
+    );
+  }
   if (variant === "link") {
     return (
       <a href={url} target="_blank" rel="noreferrer noopener">

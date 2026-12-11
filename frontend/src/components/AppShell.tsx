@@ -2,6 +2,7 @@ import { AIGenerationCount } from "./AIGenerationCount";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { NewsBanner } from "./NewsBanner";
+import { TelegramChannelLink } from "./TelegramChannelLink";
 import { Search, UserAvatar, SettingsIcon, Locked, UserFollow, Trophy, Help } from "./icons";
 import { SearchCommand } from "./SearchCommand";
 import { AccountBanners } from "./AccountBanners";
@@ -319,6 +320,7 @@ export function AppShell() {
       <main id="main-content" className="app-content">
         <AccountBanners />
         <NewsBanner />
+        <TelegramChannelLink variant="strip" />
         <Outlet />
       </main>
 

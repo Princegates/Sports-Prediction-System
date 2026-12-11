@@ -8387,3 +8387,73 @@ table.admin-table {
   justify-content: center;
   text-align: center;
 }
+
+/* The Telegram bar at the top of every member page (TelegramChannelLink variant="strip"), under the news ticker:
+   the same pill shape as the ticker, in Telegram's blue so it reads as Telegram at a glance. */
+.telegram-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 var(--space-4, 16px);
+  padding: 6px 8px 6px 12px;
+  border-radius: var(--radius-pill, 999px);
+  background: color-mix(in srgb, #229ed9 10%, var(--bg-surface));
+  border: 1px solid color-mix(in srgb, #229ed9 35%, transparent);
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+
+.telegram-strip-icon {
+  display: inline-flex;
+  flex: none;
+  color: #229ed9;
+}
+
+.telegram-strip-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.telegram-strip-join {
+  flex: none;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill, 999px);
+  background: #229ed9;
+  color: #fff;
+  font-weight: 600;
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.telegram-strip-join:hover,
+.telegram-strip-join:focus-visible {
+  background: #1c8bc0;
+  color: #fff;
+}
+
+.telegram-strip-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.telegram-strip-close:hover {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+@media (max-width: 600px) {
+  .telegram-strip-note,
+  .telegram-strip-join-more {
+    display: none;
+  }
+}
