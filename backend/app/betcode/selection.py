@@ -66,6 +66,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.timeutil import utcnow
 from app.db.models import Match, MatchOdds, Prediction, Team
 from app.leg_calibration import LegCalibration
+from app.betcode.top_clubs import FavouriteRule
 from app.outcomes.engine import generation_outcomes
 from app.outcomes.registry import Outcome, find_outcome, outcomes_from_prediction
 
@@ -277,15 +278,22 @@ def _per_market_cap(max_legs: int, markets: tuple[str, ...]) -> int:
     return max(MAX_LEGS_PER_MARKET, math.ceil(max_legs / len(families)))
 
 
-def _honest_outcomes(prediction: Prediction, calibration: LegCalibration) -> list[Outcome]:
+def _honest_outcomes(
+    prediction: Prediction, calibration: LegCalibration, match: Match | None = None,
+    favourites: FavouriteRule | None = None,
+) -> list[Outcome]:
     """The prediction's outcomes with each probability corrected to how often
     that market's legs have really landed at that claim (app.leg_calibration).
     Filtering, ranking and the number shown all use the corrected value, so a
     market the model has been overconfident in stops crowding out ones it
     hasn't. The weaker team is only backed with an advantage and the stronger
-    team only to win or win by a margin (see generation_outcomes)."""
+    team only to win or win by a margin (see generation_outcomes) -- unless a
+    side is the clear favourite (a top club, a club the admin listed, or one
+    the ratings put well ahead: app.betcode.top_clubs), which is then backed
+    to win or to win or draw, and the other side never."""
 
-    outcomes = generation_outcomes(outcomes_from_prediction(prediction))
+    favourite = (favourites or FavouriteRule()).side(match, prediction) if match is not None else None
+    outcomes = generation_outcomes(outcomes_from_prediction(prediction), favourite=favourite)
     if not calibration.curves:
         return outcomes
     return [dataclasses.replace(o, probability=calibration.apply(o.market, o.probability)) for o in outcomes]
@@ -551,10 +559,12 @@ def build_candidate_legs(db: Session, criteria: SlipCriteria) -> list[Leg]:
     wanted_markets = criteria.markets or DEFAULT_MARKETS
 
     calibration = LegCalibration.load(db)
+    favourites = FavouriteRule.load(db)
     legs: list[Leg] = []
     for match_id, prediction in latest_prediction.items():
         outcomes = [
-            o for o in _honest_outcomes(prediction, calibration) if o.probability >= criteria.min_probability
+            o for o in _honest_outcomes(prediction, calibration, by_id.get(match_id), favourites)
+            if o.probability >= criteria.min_probability
         ]
         chosen = _best_priced_outcome(outcomes, wanted_markets, priced_by_match.get(match_id, set()))
         if chosen is None:
@@ -1149,10 +1159,11 @@ def build_confidence_candidates(
     wanted_markets = markets or DEFAULT_MARKETS
 
     calibration = LegCalibration.load(db)
+    favourites = FavouriteRule.load(db)
     legs: list[Leg] = []
     for match_id, prediction in latest_prediction.items():
         outcomes = [
-            o for o in _honest_outcomes(prediction, calibration)
+            o for o in _honest_outcomes(prediction, calibration, by_id.get(match_id), favourites)
             if o.probability >= min_probability and (not wanted_markets or o.market in wanted_markets)
         ]
         if not outcomes:
@@ -1594,6 +1605,7 @@ def _build_random_pool(
     # See _wanted: chosen markets, else the whole catalog or DEFAULT_MARKETS.
 
     calibration = LegCalibration.load(db)
+    favourites = FavouriteRule.load(db)
     # With no market chosen, only legs the teams justify: a line nearly every match clears (Over 0.5,
     # Under 4.5) is dropped. A market the member chose is never second-guessed.
     # Only for what a member generates (``team_driven``): the band-defined risk slips and random picks the
@@ -1603,7 +1615,7 @@ def _build_random_pool(
     for match_id, prediction in latest_prediction.items():
         match = by_id[match_id]
         outcomes = [
-            o for o in _honest_outcomes(prediction, calibration)
+            o for o in _honest_outcomes(prediction, calibration, match, favourites)
             if o.probability >= min_probability and _wanted(o, markets, whole_catalog) and _team_driven(o, rates)
             and (o.market, o.selection) not in avoid and (o.market, None) not in avoid
         ]

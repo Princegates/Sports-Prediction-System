@@ -150,6 +150,18 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("betcode_max_legs", "int", "betcode", "Default leg cap",
                 "How many matches a generated slip may combine.",
                 default=8, minimum=1, maximum=15),
+    SettingSpec("favourite_clubs", "str", "betcode", "Favourite clubs (your own list)",
+                "Clubs a generated slip always treats as the favourite when they play a club that isn't listed: "
+                "it backs them to win, or to win or draw, and never backs the other side. Separate names with "
+                "commas, for example: Hearts of Oak, Asante Kotoko, Medeama. The top clubs of the big five "
+                "leagues and of the Dutch, Portuguese, Turkish and Scottish leagues are already included.",
+                default=""),
+    SettingSpec("clear_favourite_elo_gap", "int", "betcode", "Clear favourite gap (rating points)",
+                "In any other game, a side rated at least this much higher by the model (home advantage "
+                "included), and given the better chance of winning, is the clear favourite and is treated the "
+                "same way. 150 is roughly a side expected to take 70% of the points; lower it for more "
+                "favourites, raise it for fewer; 0 switches this off.",
+                default=150, minimum=0, maximum=600),
     SettingSpec("ai_generation_daily_limit", "int", "betcode", "Booking codes per user per day",
                 "How many booking codes a member can generate each day (one per Get-code request, however "
                 "many betting sites it asks; a request that produces no code isn't counted). It applies to codes "
