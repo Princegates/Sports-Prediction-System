@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { fetchVerificationStatus, resendVerification } from "../api";
 import { useAuth } from "../lib/AuthContext";
 import type { VerificationStatus } from "../types";
@@ -12,6 +12,8 @@ const ENDING_SOON_HOURS = 48;
  * common case. */
 export function AccountBanners() {
   const { user, accessStatus } = useAuth();
+  // The Dashboard shows the large activation panel instead (components/EmailActivationPanel).
+  const onDashboard = useLocation().pathname.replace(/\/+$/, "") === "/app";
   const [verification, setVerification] = useState<VerificationStatus | null>(null);
   const [resend, setResend] = useState<"idle" | "sending" | "sent" | string>("idle");
 
@@ -42,7 +44,7 @@ export function AccountBanners() {
 
   return (
     <>
-      {verification?.pending && (
+      {verification?.pending && !onDashboard && (
         <div className="account-banner" role="status">
           <span>
             <strong>Confirm your email to start your free trial.</strong>{" "}

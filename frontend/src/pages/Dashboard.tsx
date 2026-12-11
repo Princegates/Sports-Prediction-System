@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { fetchFreePicks, fetchMostLikely, fetchTodaysPredictions, fetchWinningSlips } from "../api";
 import { leagueLabel, useLeague } from "../components/AppShell";
+import { EmailActivationPanel } from "../components/EmailActivationPanel";
 import { CardGridSkeleton } from "../components/LoadingSkeleton";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
@@ -171,6 +172,7 @@ export function Dashboard() {
 
   return (
     <div>
+      <EmailActivationPanel />
       <NoticeBanner />
       <InstallAppCard dismissible />
       <section className="hero">
