@@ -171,3 +171,74 @@ def test_a_league_game_with_a_clear_favourite_from_the_ratings_gets_win_or_draw(
     pick = slip_builder.build(db_session, {"max_legs": 1, "min_probability": 0.5, "markets": ["Double Chance"],
                                            "leagues": ["English League One"]})
     assert [(leg.market, leg.selection) for leg in pick.legs] == [("Double Chance", "Home/Draw")]
+
+
+# --- AI Generation: top-club games first ------------------------------------------------------------------------
+
+@pytest.fixture()
+def mixed_weekend(db_session):
+    """Three games with a top club, rated a little LESS likely than three games without one."""
+
+    top = [_game(db_session, h, a, probs=(0.62, 0.23, 0.15)) for h, a in
+           (("Arsenal FC", "AFC Bournemouth"), ("Liverpool FC", "Brentford FC"), ("Chelsea FC", "Fulham FC"))]
+    other = [_game(db_session, h, a, probs=(0.72, 0.18, 0.10)) for h, a in
+             (("Everton FC", "Leeds United FC"), ("Wolverhampton Wanderers FC", "Burnley FC"),
+              ("Brighton & Hove Albion FC", "Sunderland AFC"))]
+    return top, other
+
+
+@pytest.mark.parametrize("settings", [
+    {"max_legs": 3},
+    {"max_legs": 3, "markets": ["Match Result", "Double Chance"]},
+    {"max_legs": 3, "style": "accumulator"},
+])
+def test_ai_generation_puts_top_club_games_first(db_session, mixed_weekend, settings):
+    top, _ = mixed_weekend
+    pick = slip_builder.build(db_session, {"min_probability": 0.5, "leagues": [EPL], **settings})
+    assert len(pick.legs) == 3
+    assert {leg.match_id for leg in pick.legs} == {m.id for m in top}, [(leg.home_team, leg.market) for leg in pick.legs]
+
+
+def test_other_games_fill_the_slip_after_the_top_club_games(db_session, mixed_weekend):
+    top, other = mixed_weekend
+    pick = slip_builder.build(db_session, {"min_probability": 0.5, "leagues": [EPL], "max_legs": 5})
+    ids = {leg.match_id for leg in pick.legs}
+    assert {m.id for m in top} <= ids and len(ids & {m.id for m in other}) == 2
+
+
+def test_a_price_slip_takes_top_club_games_first_when_the_price_allows(db_session, mixed_weekend):
+    from app.db.models import MatchOdds
+
+    top, other = mixed_weekend
+    for m in top + other:
+        db_session.add(MatchOdds(match_id=m.id, bookmaker="Bet9ja", market="Match Result", selection="Home Win",
+                                 decimal_odds=1.5))
+    db_session.commit()
+    pick = slip_builder.build(db_session, {"min_probability": 0.5, "leagues": [EPL], "target_odds": 3.4,
+                                           "max_legs": 3, "markets": ["Match Result"]})
+    assert {leg.match_id for leg in pick.legs} == {m.id for m in top}
+
+
+def test_the_random_slip_draws_top_club_games_first(db_session, mixed_weekend):
+    import random
+
+    from app.betcode.selection import select_random_legs
+
+    top, _ = mixed_weekend
+    for seed in range(5):  # whatever the draw, the top-club games come first
+        pick = select_random_legs(db_session, min_probability=0.5, min_legs=3, max_legs=3, leagues=(EPL,),
+                                  whole_catalog=True, team_driven=True, top_first=True, rng=random.Random(seed))
+        assert {leg.match_id for leg in pick.legs} == {m.id for m in top}
+
+
+def test_the_ai_generation_random_route_asks_for_top_club_games_first(monkeypatch, db_session, auth_headers):
+    from fastapi.testclient import TestClient
+
+    from app.api import routes_betcodes
+    from app.main import app
+
+    seen = {}
+    real = routes_betcodes.select_random_legs
+    monkeypatch.setattr(routes_betcodes, "select_random_legs", lambda *a, **k: seen.update(k) or real(*a, **k))
+    TestClient(app).post("/api/betcodes/suggest-random", headers=auth_headers, json={})
+    assert seen.get("top_first") is True

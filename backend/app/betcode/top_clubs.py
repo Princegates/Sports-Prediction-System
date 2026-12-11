@@ -149,6 +149,17 @@ class FavouriteRule:
         gap = app_settings.get_value(db, "clear_favourite_elo_gap")
         return cls(extra=extra, elo_gap=DEFAULT_ELO_GAP if gap is None else max(0.0, float(gap)))
 
+    def involves(self, match) -> bool:
+        """Whether a top club, or a club the admin listed, plays in ``match`` -- AI Generation puts these games on a
+        slip first."""
+
+        def listed(team) -> bool:
+            return team is not None and (
+                top_club(team.name, team.league) is not None or (bool(team.name) and _key(team.name) in self.extra)
+            )
+
+        return listed(match.home_team) or listed(match.away_team)
+
     def side(self, match, prediction=None) -> str | None:
         """The clear favourite of ``match`` ("Home"/"Away"), or None. ``prediction`` supplies the ratings rule."""
 

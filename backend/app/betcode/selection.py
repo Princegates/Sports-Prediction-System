@@ -391,6 +391,8 @@ class Leg:
     # (routes_admin/_resolve_admin_pick, routes_betcodes's "my codes") passes
     # it in explicitly for display; this is never the shape stored on disk.
     leg_result: str | None = None
+    # A top club (or one the admin listed) plays in this game: AI Generation puts these games first. Never stored.
+    top_club: bool = False
 
     def as_json(self) -> dict:
         return {
@@ -1252,9 +1254,11 @@ def select_legs_by_confidence(
     # substance while letting two members land on different legs among
     # ones that were already close to tied.
     rates = typical_rates(db)
+    # Games with a top club come first (AI Generation's "top teams first"), then the usual order.
     options = sorted(
         (leg for legs in pool.values() for leg in legs),
         key=lambda leg: (
+            not leg.top_club,
             -(
                 leg.model_probability
                 + EDGE_WEIGHT * team_edge(rates, leg.market, leg.selection, leg.model_probability)
@@ -1417,7 +1421,8 @@ def select_legs_featuring_every_market(
     # see _user_jitter -- so two members featuring the same markets don't
     # both land on the identical match for each one.
     for legs in legs_by_market.values():
-        legs.sort(key=lambda l: -(l.model_probability + _user_jitter(user_salt, l.match_id, l.market, l.selection)))
+        # Top-club games first, then likeliest.
+        legs.sort(key=lambda l: (not l.top_club, -(l.model_probability + _user_jitter(user_salt, l.match_id, l.market, l.selection))))
 
     ranked = sorted(
         (m for m in markets if m in legs_by_market),
@@ -1633,6 +1638,7 @@ def _build_random_pool(
             if current is None or o.probability > current.probability:
                 best_per_market[o.market] = o
 
+        top = favourites.involves(match)
         pool[match_id] = [
             Leg(
                 match_id=match.id,
@@ -1643,6 +1649,7 @@ def _build_random_pool(
                 market=o.market,
                 selection=o.selection,
                 model_probability=o.probability,
+                top_club=top,
             )
             for o in best_per_market.values()
         ]
@@ -1672,6 +1679,7 @@ def select_random_legs(
     whole_catalog: bool = False,
     team_driven: bool = False,
     max_per_kind: int | None = None,
+    top_first: bool = False,
 ) -> ConfidencePick:
     """select_legs_by_confidence's random sibling: the same qualifying
     matches (_build_random_pool -- one *match* per leg, a wanted market,
@@ -1711,14 +1719,22 @@ def select_random_legs(
     match_ids = list(pool)
     target_size = rng.randint(min_legs, max_legs) if max_legs > min_legs else min_legs
     size = min(target_size, len(match_ids))
-    chosen_match_ids = rng.sample(match_ids, size)
+
+    def draw_order() -> list[int]:
+        # Random order -- with ``top_first`` (AI Generation), games with a top club drawn before the rest.
+        order = rng.sample(match_ids, len(match_ids))
+        if top_first:
+            order.sort(key=lambda mid: not any(leg.top_club for leg in pool[mid]))
+        return order
+
+    chosen_match_ids = draw_order()[:size]
     # One market drawn per match, not the match's own strongest -- this is
     # the actual fix: the same match can supply a Handicap +3 on one draw
     # and a Double Chance or Match Result on the next.
     if max_per_kind:
         # The AI Picks random slips: each game's market drawn from the kinds of bet still under the limit.
         chosen, per_kind = [], Counter()
-        for match_id in rng.sample(match_ids, len(match_ids)):
+        for match_id in draw_order():
             if len(chosen) >= size:
                 break
             open_legs = [leg for leg in pool[match_id] if per_kind[_bet_group(leg.market)] < max_per_kind]
@@ -1731,7 +1747,7 @@ def select_random_legs(
         # the matches in random order, each drawing a market no earlier leg
         # used; a match with none left is skipped for the next one.
         chosen, used_markets = [], set()
-        for match_id in rng.sample(match_ids, len(match_ids)):
+        for match_id in draw_order():
             if len(chosen) >= size:
                 break
             fresh = [leg for leg in pool[match_id] if leg.market not in used_markets]
@@ -2034,7 +2050,8 @@ def select_legs_accumulator(
                     continue
                 if max_per_kind and per_kind[_bet_group(leg.market)] >= max_per_kind:
                     continue
-                score = distance(leg) + REPEAT_PENALTY * per_market[leg.market]
+                # Top-club games first (AI Generation's "top teams first"), then nearest the middle of the band.
+                score = (not leg.top_club, distance(leg) + REPEAT_PENALTY * per_market[leg.market])
                 if best is None or (score, match_id) < (best[0], best[1]):
                     best = (score, match_id, leg)
         if best is None and max_per_kind:  # a hard limit the member set: stop short rather than break it
@@ -2096,6 +2113,9 @@ ODDS_TARGET_MAX = 1000.0
 # about 11 games, not 27 near-certain ones at 1.15 each.
 ODDS_TYPICAL_LEG_PRICE = 1.45
 MAX_KIND_SHARE = 0.5  # the most of a slip one kind of bet may be, when there is a choice
+# How strongly a price slip prefers a game with a top club in it (app.betcode.top_clubs): its log-chance counts as
+# this much higher when choosing -- about 1.5x as likely -- so those games go in first whenever the price allows.
+TOP_CLUB_PREFERENCE = 0.4
 # The more games, the safer each must be: from this many games the floor rises with the length of the slip
 # (6 games 74%, 10 games 82%, 14 games 90%), never below the member's own and never above the max.
 SAFER_FLOOR_FROM_GAMES = 5
@@ -2141,6 +2161,9 @@ class _Optimiser:
         self.idx = indexes
         self.n, self.limit, self.cap = n, limit, cap
         self.lp = {i: math.log(options[i].model_probability) for i in indexes}
+        # What the search ranks by: a game's log-chance, raised for a top-club game so a price slip takes those first
+        # whenever the price can be reached with them (the slip's own chance is still worked out from the real ones).
+        self.rank = {i: self.lp[i] + (TOP_CLUB_PREFERENCE if options[i].top_club else 0.0) for i in indexes}
         self.lo = {i: math.log(options[i].decimal_odds) for i in indexes}
         self.t, self.lo_band, self.hi_band = math.log(target), math.log(low), math.log(high)
         self.by_match: dict[int, list[int]] = {}
@@ -2151,13 +2174,13 @@ class _Optimiser:
         return sum(self.lo[i] for i in chosen)
 
     def _chance(self, chosen: list[int]) -> float:
-        return sum(self.lp[i] for i in chosen)
+        return sum(self.rank[i] for i in chosen)
 
     def pick(self, mu: float) -> list[int]:
         ranked = []
         for legs in self.by_match.values():
-            order = sorted(legs, key=lambda i: -(self.lp[i] + mu * self.lo[i]))
-            ranked.append((self.lp[order[0]] + mu * self.lo[order[0]], order))
+            order = sorted(legs, key=lambda i: -(self.rank[i] + mu * self.lo[i]))
+            ranked.append((self.rank[order[0]] + mu * self.lo[order[0]], order))
         ranked.sort(key=lambda r: -r[0])
         chosen: list[int] = []
         per_kind: Counter[str] = Counter()
@@ -2166,7 +2189,7 @@ class _Optimiser:
             if len(chosen) >= want:
                 break
             for i in order:
-                if not self.n and self.lp[i] + mu * self.lo[i] <= 0:
+                if not self.n and self.rank[i] + mu * self.lo[i] <= 0:
                     break  # with no count asked for, a game that lowers the objective is left out
                 if per_kind[self.k[i]] < self.cap:
                     chosen.append(i)
@@ -2193,15 +2216,15 @@ class _Optimiser:
                     continue
                 if self.k[b] != self.k[a] and per_kind[self.k[b]] >= self.cap:
                     continue
-                yield (self.lo[b] - self.lo[a], self.lp[b] - self.lp[a], n_now, ("swap", pos, b))
+                yield (self.lo[b] - self.lo[a], self.rank[b] - self.rank[a], n_now, ("swap", pos, b))
         if not self.n:
             if n_now < self.limit:
                 for b in free:
                     if self.o[b].match_id not in used and per_kind[self.k[b]] < self.cap:
-                        yield (self.lo[b], self.lp[b], n_now + 1, ("add", None, b))
+                        yield (self.lo[b], self.rank[b], n_now + 1, ("add", None, b))
             if n_now > 1:
                 for pos, a in enumerate(chosen):
-                    yield (-self.lo[a], -self.lp[a], n_now - 1, ("drop", pos, None))
+                    yield (-self.lo[a], -self.rank[a], n_now - 1, ("drop", pos, None))
 
     def _band_ok(self, odds: float, count: int) -> bool:
         return count > 0 and self.lo_band - 1e-12 <= odds <= self.hi_band + 1e-12 and (not self.n or count == self.n)
@@ -2299,7 +2322,8 @@ def _priced_options(
                 continue
             options.append(dataclasses.replace(leg, decimal_odds=quote[0], priced_by=quote[1], priced_at=quote[2]))
     options.sort(
-        key=lambda leg: (-(leg.model_probability + _user_jitter(user_salt, leg.match_id, leg.market, leg.selection)),
+        key=lambda leg: (not leg.top_club,
+                         -(leg.model_probability + _user_jitter(user_salt, leg.match_id, leg.market, leg.selection)),
                          leg.kickoff, leg.match_id, leg.market),
     )
     return options

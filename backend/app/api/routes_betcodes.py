@@ -269,6 +269,7 @@ def suggest_random(
         markets=tuple(payload.markets),
         whole_catalog=not payload.markets,
         team_driven=True,
+        top_first=True,  # games with a top club drawn first
         teams=tuple(payload.teams),
         avoid=frozenset((a.market, a.selection) for a in payload.avoid),
         leagues=_ai_picks_leagues(tuple(payload.leagues)),
