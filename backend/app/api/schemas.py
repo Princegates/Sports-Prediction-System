@@ -107,6 +107,7 @@ class UserOut(BaseModel):
     theme: str | None = None
     accent_profile: str | None = None
     notify_weekly_picks: bool = True
+    notify_reminders: bool = True
     created_at: dt.datetime
     # This account's own code for referring others -- see
     # app.access.ensure_referral_code. Optional only in the schema sense
@@ -123,6 +124,7 @@ class PreferencesIn(BaseModel):
     theme: str | None = None
     accent_profile: str | None = None
     notify_weekly_picks: bool | None = None
+    notify_reminders: bool | None = None
 
 
 class UpdateProfileIn(BaseModel):
@@ -580,6 +582,21 @@ class AdminMessageIn(BaseModel):
     recipients: list[str] = Field(min_length=1, max_length=25)
     subject: str = Field(min_length=1, max_length=150)
     message: str = Field(min_length=1, max_length=5000)
+
+
+class ReminderPreviewOut(BaseModel):
+    """Who the "come back" reminder would reach now (app.reengagement), and the email itself."""
+
+    count: int
+    sample: list[str]
+    subject: str
+    body: str
+    inactive_days: int
+    gap_days: int
+
+
+class ReminderSendOut(BaseModel):
+    queued: int
 
 
 class AdminMessageResultOut(BaseModel):

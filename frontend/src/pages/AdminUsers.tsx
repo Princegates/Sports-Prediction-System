@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ReminderCard } from "../components/ReminderCard";
 import { Link, useNavigate } from "react-router-dom";
 import { ActionMenu } from "../components/ActionMenu";
 import {
@@ -498,6 +499,8 @@ export function AdminUsers() {
           </button>
         </div>
       )}
+
+      <ReminderCard />
 
       <div className="card card-pad" ref={msgCardRef} style={{ marginBottom: 16 }}>
         <h3 style={{ marginTop: 0, fontSize: 15 }}>Send a message</h3>

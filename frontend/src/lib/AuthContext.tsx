@@ -33,7 +33,7 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
   updateProfile: (name: string) => Promise<void>;
-  updatePreferences: (payload: { notify_weekly_picks?: boolean }) => Promise<void>;
+  updatePreferences: (payload: { notify_weekly_picks?: boolean; notify_reminders?: boolean }) => Promise<void>;
   /** Store a fresh session from an endpoint that rotated it (password
    * change, "sign out other devices") -- the old token stops working. */
   adoptSession: (session: TokenResponse) => void;
@@ -163,7 +163,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(updated);
   }, []);
 
-  const updatePreferences = useCallback(async (payload: { notify_weekly_picks?: boolean }) => {
+  const updatePreferences = useCallback(async (payload: { notify_weekly_picks?: boolean; notify_reminders?: boolean }) => {
     const updated = await apiUpdatePreferences(payload);
     setUser(updated);
   }, []);

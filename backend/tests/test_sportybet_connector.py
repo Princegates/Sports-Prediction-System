@@ -787,15 +787,14 @@ def test_several_sites_are_booked_side_by_side(monkeypatch):
     import threading
     import time as _time
 
-    active, peak, lock = [0], [0], threading.Lock()
+    # Each site waits until all three are being booked at once: only side-by-side booking gets past it. (A sleep
+    # that merely hoped they'd overlap failed on a busy machine when one finished before the third had started.)
+    all_three = threading.Barrier(3, timeout=5)
+    seen = []
 
     def slow(site_key, legs):
-        with lock:
-            active[0] += 1
-            peak[0] = max(peak[0], active[0])
-        _time.sleep(0.2)
-        with lock:
-            active[0] -= 1
+        all_three.wait()  # BrokenBarrierError -- the test fails -- if they're booked one after another
+        seen.append(site_key)
         return sites.SiteCode(site=site_key, name=site_key, status="code_ready", code=site_key.upper())
 
     monkeypatch.setattr(sites, "code_for_site", slow)
@@ -803,7 +802,7 @@ def test_several_sites_are_booked_side_by_side(monkeypatch):
     codes = sites.codes_for_sites(["a", "b", "a", "c"], [])
 
     assert [c.site for c in codes] == ["a", "b", "c"]  # order kept, duplicate dropped
-    assert peak[0] == 3 and _time.monotonic() - started < 0.5
+    assert sorted(seen) == ["a", "b", "c"] and _time.monotonic() - started < 5
 
 
 def test_the_wider_handicap_lines_translate_to_sportybet():

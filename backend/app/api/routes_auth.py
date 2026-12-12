@@ -516,6 +516,8 @@ def update_preferences(
         user.accent_profile = payload.accent_profile
     if payload.notify_weekly_picks is not None:
         user.notify_weekly_picks = payload.notify_weekly_picks
+    if payload.notify_reminders is not None:
+        user.notify_reminders = payload.notify_reminders
     db.commit()
     db.refresh(user)
     return user_to_schema(user)

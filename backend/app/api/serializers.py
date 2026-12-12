@@ -61,6 +61,7 @@ def user_to_schema(user: User) -> UserOut:
         theme=user.theme,
         accent_profile=user.accent_profile,
         notify_weekly_picks=user.notify_weekly_picks,
+        notify_reminders=user.notify_reminders is not False,
         created_at=user.created_at,
         referral_code=user.referral_code,
         email_verified=user.email_verified_at is not None,

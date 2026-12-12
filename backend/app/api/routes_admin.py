@@ -29,6 +29,8 @@ from app.api.schemas import (
     AdminMessageIn,
     AdminMessageOut,
     AdminMessageResultOut,
+    ReminderPreviewOut,
+    ReminderSendOut,
     AccessCodeCreateIn,
     AccessCodeOut,
     AdminOverviewOut,
@@ -60,7 +62,8 @@ from app.api.routes_public import resolve_public_teaser_pick
 from app.api.serializers import access_code_to_schema, admin_pick_to_schema, admin_user_to_schema, featured_pick_to_schema, match_to_schema
 from app.betcode.selection import price_legs, resolve_legs_unpriced
 from app.config import get_settings
-from app import activity, app_settings, mailer, slip_announcements, track_record
+from app import activity, app_settings, mailer, reengagement, slip_announcements, track_record
+from app.db.session import SessionLocal
 from app.db.models import AccessCode, AccessGrant, AdminPick, AuditLog, BookingSlip, ChatMessage, FeaturedPick, LivePrediction, Match, Prediction, SlipAnnouncement, User, WinningSlip
 from app.winning_slips import WinningSlipImageError, admin_winning_slip_to_schema, decode_image, image_data_url, winning_slip_to_schema
 from app.outcomes.registry import find_outcome
@@ -644,6 +647,35 @@ def activate_user(
     )
     db.refresh(target)
     return admin_user_to_schema(target, db)
+
+
+@router.get("/reminders/preview", response_model=ReminderPreviewOut)
+def reminder_preview(admin: User = Depends(require_superadmin), db: Session = Depends(get_db)) -> ReminderPreviewOut:
+    """How many members the "come back" reminder would go to right now, a few of their addresses, and the email
+    they would get -- shown before the admin presses send. See app.reengagement for who counts."""
+
+    p = reengagement.preview(db)
+    return ReminderPreviewOut(count=p.count, sample=p.sample, subject=p.subject, body=p.body,
+                              inactive_days=reengagement.INACTIVE_DAYS, gap_days=reengagement.MIN_GAP_DAYS)
+
+
+@router.post("/reminders/send", response_model=ReminderSendOut)
+def send_reminders(
+    background: BackgroundTasks, admin: User = Depends(require_superadmin), db: Session = Depends(get_db),
+) -> ReminderSendOut:
+    """Emails the "come back" reminder to every member who qualifies right now. The emails go out after this
+    answers (there can be hundreds), one run at a time; each one is recorded in the Activity Log."""
+
+    enforce_key(f"reminders-user:{admin.id}", 5, 600)
+    if not mailer.is_configured(db):
+        raise HTTPException(status_code=400, detail=EMAIL_NOT_CONFIGURED)
+    count = len(reengagement.audience(db))
+    if count == 0:
+        return ReminderSendOut(queued=0)
+    if not reengagement.start(db):
+        raise HTTPException(status_code=409, detail="Reminders are already being sent -- give it a few minutes.")
+    background.add_task(reengagement.send_all, SessionLocal, admin.id, admin.email)
+    return ReminderSendOut(queued=count)
 
 
 @router.post("/messages", response_model=AdminMessageOut)

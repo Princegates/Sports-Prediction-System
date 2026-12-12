@@ -101,6 +101,8 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     # pre-existing account keeps getting it rather than silently going
     # quiet, same reasoning as admin_picks.priced above.
     ("users", "notify_weekly_picks", "BOOLEAN DEFAULT TRUE"),
+    # Opt-out for the "come back" reminder (app.reengagement) -- DEFAULT TRUE, like notify_weekly_picks.
+    ("users", "notify_reminders", "BOOLEAN DEFAULT TRUE"),
     # An admin's explicit choice to include this settled pick in the public
     # track record -- DEFAULT FALSE, unlike notify_weekly_picks above: every
     # pre-existing settled pick starts unfeatured rather than instantly

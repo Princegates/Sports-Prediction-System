@@ -280,6 +280,34 @@ def access_reminder_message(site_url: str | None = None, whatsapp: str | None = 
     return "Unlock full AI Picks", body
 
 
+def comeback_message(
+    name: str | None, picks: list[str], site_url: str | None = None, telegram_url: str | None = None,
+) -> tuple[str, str]:
+    """Subject and body for the "come back" reminder an admin sends to members who haven't used the site in a week
+    or more (app.reengagement): today's free picks, what's waiting, a link back, and how to stop these emails."""
+
+    where = site_url or "the site"
+    first = (name or "").strip().split(" ")[0]
+    hello = f"Hi {first},\n\n" if first else "Hi,\n\n"
+    pick_lines = ""
+    if picks:
+        pick_lines = "Today's free picks:\n" + "".join(f"  - {p}\n" for p in picks) + "\n"
+    telegram = f"Free picks every day on Telegram: {telegram_url}\n\n" if telegram_url else ""
+    body = (
+        f"{hello}"
+        "We haven't seen you for a while -- there are big games coming up, and the model has rated every one.\n\n"
+        f"{pick_lines}"
+        "On the site right now:\n"
+        "  - AI Picks: today's and this week's slips, with every result posted\n"
+        "  - AI Generation: describe the slip you want and get it in seconds\n\n"
+        f"Sign in: {where}\n\n"
+        f"{telegram}"
+        "Every pick is our model's estimate, not a promise -- please play responsibly. 18+.\n\n"
+        "Don't want these reminders? Turn them off under Profile -> Email on the site.\n"
+    )
+    return "Big games this week -- your picks are waiting", body
+
+
 def pricing_announcement_message(price_label: str, site_url: str | None = None, whatsapp: str | None = None) -> tuple[str, str]:
     """Subject and body announcing the current price -- sent to every active
     account, not just ones without access, since someone already subscribed

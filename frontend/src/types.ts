@@ -88,6 +88,8 @@ export interface User {
   theme: string | null;
   accent_profile: string | null;
   notify_weekly_picks: boolean;
+  /** The "come back" reminder email -- off when the member switched it off on their Profile. */
+  notify_reminders?: boolean;
   created_at: string;
   referral_code: string | null;
   email_verified: boolean;
@@ -1155,4 +1157,14 @@ export interface PickExplanation {
   source: "ai" | "built-in";
   /** Superadmins only: why the AI wasn't used. */
   admin_note?: string | null;
+}
+
+/** Admin -> Users: who the "come back" reminder would reach now (app/reengagement.py), and the email. */
+export interface ReminderPreview {
+  count: number;
+  sample: string[];
+  subject: string;
+  body: string;
+  inactive_days: number;
+  gap_days: number;
 }

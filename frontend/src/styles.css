@@ -8569,3 +8569,20 @@ table.admin-table {
     width: 100%;
   }
 }
+
+/* Admin -> Users, "Remind inactive members": the email as members will get it (plain text). */
+.reminder-preview {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-surface-2, var(--bg-surface));
+  font-size: 13px;
+}
+
+.reminder-preview pre {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: inherit;
+  line-height: 1.5;
+}

@@ -189,11 +189,12 @@ function EmailPreferences() {
 
   if (!user) return null;
 
-  async function toggle() {
+  async function toggle(which: "notify_weekly_picks" | "notify_reminders") {
     setError(null);
     setBusy(true);
     try {
-      await updatePreferences({ notify_weekly_picks: !user!.notify_weekly_picks });
+      const now = which === "notify_reminders" ? user!.notify_reminders !== false : user!.notify_weekly_picks;
+      await updatePreferences({ [which]: !now });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -204,12 +205,24 @@ function EmailPreferences() {
   return (
     <div>
       <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: busy ? "default" : "pointer" }}>
-        <input type="checkbox" checked={user.notify_weekly_picks} disabled={busy} onChange={toggle} />
+        <input type="checkbox" checked={user.notify_weekly_picks} disabled={busy} onChange={() => toggle("notify_weekly_picks")} />
         <span style={{ fontSize: 13.5 }}>Email me when new picks or slips are posted</span>
       </label>
       <p style={{ fontSize: 12, color: "var(--text-secondary)", margin: "6px 0 0" }}>
         When this week's picks are up or an admin posts a new slip. Each email points back here -- never the games or
         codes themselves, never anything else.
+      </p>
+      <label style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 14, cursor: busy ? "default" : "pointer" }}>
+        <input
+          type="checkbox"
+          checked={user.notify_reminders !== false}
+          disabled={busy}
+          onChange={() => toggle("notify_reminders")}
+        />
+        <span style={{ fontSize: 13.5 }}>Remind me when I haven't visited for a while</span>
+      </label>
+      <p style={{ fontSize: 12, color: "var(--text-secondary)", margin: "6px 0 0" }}>
+        At most once every two weeks, and only after a week away -- with the day's free picks.
       </p>
       {error && <p className="auth-error">{error}</p>}
     </div>

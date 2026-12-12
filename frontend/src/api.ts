@@ -64,6 +64,7 @@ import type {
   PublicFixtureDetail,
   AdminWinningSlip,
   WinningSlip,
+  ReminderPreview,
 } from "./types";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
@@ -392,8 +393,18 @@ export function updateProfile(name: string): Promise<User> {
   return patch("/api/auth/profile", { name });
 }
 
-export function updatePreferences(payload: { notify_weekly_picks?: boolean }): Promise<User> {
+export function updatePreferences(payload: { notify_weekly_picks?: boolean; notify_reminders?: boolean }): Promise<User> {
   return patch("/api/auth/preferences", payload);
+}
+
+/** Admin: who the "come back" reminder would reach now, and the email itself. */
+export function fetchReminderPreview(): Promise<ReminderPreview> {
+  return get("/api/admin/reminders/preview");
+}
+
+/** Admin: send the "come back" reminder to everyone who qualifies now. */
+export function sendReminders(): Promise<{ queued: number }> {
+  return post("/api/admin/reminders/send", {});
 }
 
 /** Signs every other session out; the response carries a fresh token for

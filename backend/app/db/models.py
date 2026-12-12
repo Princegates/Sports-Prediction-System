@@ -87,6 +87,9 @@ class User(Base):
     # turning it off here never touches the admin-level
     # weekly_picks_email_enabled switch that gates the feature entirely.
     notify_weekly_picks: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Opt-out for the "come back" reminder an admin sends to members who haven't used the site in a while
+    # (app.reengagement). On by default, like notify_weekly_picks; switched off on the Profile page.
+    notify_reminders: Mapped[bool] = mapped_column(Boolean, default=True)
 
     # Set once, when the emailed confirmation link is used (routes_auth.
     # verify_email). The signup trial and the referee's referral bonus wait
