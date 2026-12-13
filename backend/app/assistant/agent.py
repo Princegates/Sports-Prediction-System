@@ -335,7 +335,9 @@ def _t_list_markets(args: dict, trace: Trace) -> Any:
         btts_yes=0.55, btts_no=0.45, correct_score_probabilities={"1-0": 0.11, "1-1": 0.09},
         data_quality_score=1.0,
         model_breakdown={"poisson": {"lambda_home": 1.6, "lambda_away": 1.1, "lambda_home_ht": 0.7,
-                                    "lambda_away_ht": 0.5, "lambda_home_corners": 6.0, "lambda_away_corners": 4.5}},
+                                    "lambda_away_ht": 0.5, "lambda_home_corners": 6.0, "lambda_away_corners": 4.5,
+                                    "lambda_home_shots": 13.0, "lambda_away_shots": 10.5,
+                                    "lambda_home_sot": 4.6, "lambda_away_sot": 3.6}},
     )
     names = sorted({o.market for o in expand(synthetic)})
     query = str(args.get("query", "")).strip().lower()

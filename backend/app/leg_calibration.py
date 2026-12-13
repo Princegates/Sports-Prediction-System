@@ -113,7 +113,7 @@ def graded_legs(
                 continue
             landed = grade_outcome(
                 o.market, o.selection, home_score=match.home_score, away_score=match.away_score,
-                ht_home_score=match.ht_home_score, ht_away_score=match.ht_away_score,
+                ht_home_score=match.ht_home_score, ht_away_score=match.ht_away_score, stats=match,
             )
             if landed is not None:
                 legs.append(GradedLeg(match.date, o.market, float(o.probability), bool(landed)))

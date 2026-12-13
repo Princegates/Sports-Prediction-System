@@ -14,7 +14,7 @@ import numpy as np
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.prediction_models import corners_model, elo, league_strength, poisson_model
+from app.prediction_models import corners_model, elo, league_strength, poisson_model, shots_model
 from app.prediction_models.calibration import MarketCalibrator
 from app.prediction_models.league_strength import LeagueStrength
 from app.prediction_models.ml_model import LeagueFeatureCache, MLModel, build_feature_row
@@ -283,6 +283,9 @@ def generate_prediction(
     # corners_model's own docstring for why this returns None rather than a
     # guess everywhere else.
     corners_expected = corners_model.expected_corners(db, home_team_id, away_team_id, league, as_of)
+    # Shots and shots on target: the same method, from the same backfilled stats (app.prediction_models.shots_model).
+    shots_expected = shots_model.expected_shots(db, home_team_id, away_team_id, league, as_of)
+    sot_expected = shots_model.expected_shots_on_target(db, home_team_id, away_team_id, league, as_of)
 
     # --- Model 4: Gradient boosting (optional -- needs a trained model) --
     ml_probs: dict[str, float] | None = None
@@ -361,6 +364,10 @@ def generate_prediction(
                 "lambda_away_ht": lambda_away_ht,
                 **({"lambda_home_corners": corners_expected[0], "lambda_away_corners": corners_expected[1]}
                    if corners_expected is not None else {}),
+                **({"lambda_home_shots": shots_expected[0], "lambda_away_shots": shots_expected[1]}
+                   if shots_expected is not None else {}),
+                **({"lambda_home_sot": sot_expected[0], "lambda_away_sot": sot_expected[1]}
+                   if sot_expected is not None else {}),
             },
             "ml": ml_probs,
             # What each component actually counted for in this prediction,

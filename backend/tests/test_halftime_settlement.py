@@ -100,6 +100,7 @@ def test_a_second_half_leg_settles_once_the_half_time_score_arrives(db_session):
     assert (match.ht_home_score, match.ht_away_score) == (1, 0)
 
     assert settle_admin_pick(db_session, pick) is True
+    db_session.commit()  # as every reader that settles a pick does
     assert pick.result == "won" and pick.leg_results == ["won"]
     assert matches_missing_halftime(db_session) == []
 

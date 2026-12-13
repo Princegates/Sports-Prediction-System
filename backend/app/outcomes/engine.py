@@ -87,8 +87,8 @@ def _sides_backed(o: Outcome) -> set[str]:
     """Which team(s) a pick backs to come out on top: {"Home"}, {"Away"}, {"both"} for "Home/Away" (either team,
     not the draw), or empty for a pick that backs neither (totals, a draw, both teams to score...)."""
 
-    if "Corners" in o.market or o.market == "Which Team To Score":
-        return set()  # about corners or goals, not who comes out on top
+    if "Corners" in o.market or "Shots" in o.market or o.market == "Which Team To Score":
+        return set()  # about corners, shots or goals, not who comes out on top
     if _HANDICAP_RE.match(o.market):
         return {o.selection} if o.selection in ("Home", "Away") else set()
     if o.market == "Home No Bet":

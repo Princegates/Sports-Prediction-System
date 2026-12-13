@@ -74,6 +74,37 @@ def _early_payout(
     return None
 
 
+# Corners and shots markets: "Total Corners 9.5", "Home Shots on Target 3.5", "Total Shots 22.5".
+_COUNT_OU_RE = re.compile(r"^(Total|Home|Away) (Corners|Shots on Target|Shots) (\d+(?:\.\d+)?)$")
+_STAT_COLUMNS = {"Corners": "corners", "Shots": "shots", "Shots on Target": "shots_on_target"}
+_NOT_COUNTED = object()
+
+
+def _grade_counted(market: str, selection: str, stats: object | None):
+    """A corners/shots market's verdict (True/False, or None while the stat is missing), or _NOT_COUNTED for any
+    other market."""
+
+    ou = _COUNT_OU_RE.match(market)
+    most = market in ("Most Corners", "Most Shots on Target", "Most Shots")
+    if not ou and not most:
+        return _NOT_COUNTED
+    stat = _STAT_COLUMNS[ou.group(2)] if ou else _STAT_COLUMNS[market.removeprefix("Most ")]
+    home = getattr(stats, f"home_{stat}", None) if stats is not None else None
+    away = getattr(stats, f"away_{stat}", None) if stats is not None else None
+    if not isinstance(home, int) or not isinstance(away, int):
+        return None
+    if most:
+        winner = "Home" if home > away else "Away" if away > home else "Equal"
+        return selection == winner if selection in ("Home", "Away", "Equal") else None
+    who, line = ou.group(1), float(ou.group(3))
+    count = home + away if who == "Total" else home if who == "Home" else away
+    if selection.startswith("Over "):
+        return count > line
+    if selection.startswith("Under "):
+        return count < line
+    return None
+
+
 def grade_outcome(
     market: str,
     selection: str,
@@ -82,9 +113,18 @@ def grade_outcome(
     away_score: int,
     ht_home_score: int | None = None,
     ht_away_score: int | None = None,
+    stats: object | None = None,
 ) -> bool | None:
     """True/False once gradable, ``None`` when this market isn't covered or
-    the half-time score it needs was never recorded."""
+    the half-time score it needs was never recorded. ``stats``: the match's
+    counted stats (anything with Match's home_corners / home_shots /
+    home_shots_on_target columns, usually the Match itself) -- corners and
+    shots markets are graded from those, and stay ``None`` while they're
+    missing."""
+
+    counted = _grade_counted(market, selection, stats)
+    if counted is not _NOT_COUNTED:
+        return counted
 
     result = _result_1x2(home_score, away_score)
 

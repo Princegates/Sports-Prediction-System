@@ -333,6 +333,49 @@ def store_halftime(match: Match, row: dict) -> bool:
     return True
 
 
+# API-Football's names for the counted stats a corners or shots leg is graded on, and our Match columns.
+_STAT_TYPES = {"Corner Kicks": "corners", "Total Shots": "shots", "Shots on Goal": "shots_on_target"}
+
+
+def _stat_value(value) -> int | None:
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
+
+
+def store_match_stats(match: Match, row: dict) -> bool:
+    """Keeps the corners, shots and shots on target API-Football sends with a finished fixture (``statistics``, one
+    entry per team) on a match that has none yet -- what a corners or shots leg is graded on. A stat already stored
+    (from football-data.co.uk) is left as it is. Returns whether anything changed."""
+
+    teams = row.get("teams") or {}
+    home_id = (teams.get("home") or {}).get("id")
+    away_id = (teams.get("away") or {}).get("id")
+    by_side: dict[str, dict[str, int]] = {}
+    for entry in row.get("statistics") or []:
+        team_id = (entry.get("team") or {}).get("id")
+        side = "home" if team_id == home_id else "away" if team_id == away_id else None
+        if side is None:
+            continue
+        for item in entry.get("statistics") or []:
+            column = _STAT_TYPES.get(item.get("type"))
+            value = _stat_value(item.get("value"))
+            if column and value is not None:
+                by_side.setdefault(side, {})[column] = value
+    changed = False
+    for column in _STAT_TYPES.values():
+        home, away = by_side.get("home", {}).get(column), by_side.get("away", {}).get(column)
+        if home is None or away is None:
+            continue
+        if getattr(match, f"home_{column}") is None or getattr(match, f"away_{column}") is None:
+            setattr(match, f"home_{column}", home)
+            setattr(match, f"away_{column}", away)
+            changed = True
+    return changed
+
+
 def import_fixtures(
     db: Session,
     client: ApiFootballClient,
@@ -478,6 +521,7 @@ def import_fixtures(
             )
             if finished:
                 store_halftime(match, row)
+                store_match_stats(match, row)
             db.add(match)
             report.inserted += 1
             if not finished:
@@ -505,6 +549,7 @@ def import_fixtures(
         if finished:
             # Also fills in a recent result stored before half-time scores were kept.
             store_halftime(match, row)
+            store_match_stats(match, row)
 
     # One provider fixture is one match. Before the Madrid/Milan name fixes an
     # import could attach a fixture to the wrong club (Atletico's matches
@@ -789,9 +834,9 @@ HALFTIME_BATCH = 20  # API-Football's most fixture ids per request
 
 
 def matches_missing_halftime(db: Session, *, now: dt.datetime | None = None) -> list[Match]:
-    """Finished matches, played in the last HALFTIME_LOOKBACK, whose half-time score is missing while a settled
-    pick's leg on them is "unresolved" -- an AI Pick, a member's booked code or a featured pick. At most
-    HALFTIME_BATCH, the most recent first."""
+    """Finished matches, played in the last HALFTIME_LOOKBACK, still missing a half-time score or the corners/shots
+    a leg is graded on, while a settled pick's leg on them is "unresolved" -- an AI Pick, a member's booked code or
+    a featured pick. At most HALFTIME_BATCH, the most recent first."""
 
     from app.db.models import AdminPick, BookingSlip, FeaturedPick  # local: models import nothing from here
 
@@ -814,7 +859,10 @@ def matches_missing_halftime(db: Session, *, now: dt.datetime | None = None) -> 
         select(Match)
         .where(
             Match.id.in_(wanted), Match.status == "FINISHED", Match.api_fixture_id.is_not(None),
-            Match.ht_home_score.is_(None), Match.date >= since,
+            # A half-time score, or the corners/shots a corners or shots leg is graded on, still to come.
+            or_(Match.ht_home_score.is_(None), Match.home_corners.is_(None), Match.home_shots.is_(None),
+                Match.home_shots_on_target.is_(None)),
+            Match.date >= since,
         )
         .order_by(Match.date.desc())
         .limit(HALFTIME_BATCH)
@@ -822,8 +870,8 @@ def matches_missing_halftime(db: Session, *, now: dt.datetime | None = None) -> 
 
 
 def fill_missing_halftimes(db: Session, client: ApiFootballClient, *, now: dt.datetime | None = None) -> int:
-    """Half-time scores a settled pick is still waiting on: a "1st Half"/"2nd Half" leg on a match that finished
-    before half-time scores were kept (or whose half-time a poll missed) stays "unresolved" until one arrives.
+    """Half-time scores, corners and shots a settled pick is still waiting on: a "1st Half"/"2nd Half", corners or
+    shots leg stays "unresolved" until the match's half-time score or counted stats arrive.
     One request covers up to HALFTIME_BATCH such matches, and none is made when there are none. Returns how many
     were filled in."""
 
@@ -838,7 +886,10 @@ def fill_missing_halftimes(db: Session, client: ApiFootballClient, *, now: dt.da
     filled = 0
     for match in missing:
         row = rows_by_id.get(match.api_fixture_id)
-        if row is not None and store_halftime(match, row):
+        if row is None:
+            continue
+        stats = store_match_stats(match, row)
+        if store_halftime(match, row) or stats:
             filled += 1
     db.commit()
     return filled
@@ -916,6 +967,7 @@ def sync_live_matches(db: Session, client: ApiFootballClient) -> LiveSyncReport:
                 match.live_synced_at = None
                 report.finished += 1
             store_halftime(match, row)
+            store_match_stats(match, row)
             continue
 
         if status_short in _NON_PLAYING_STATUSES:
@@ -1002,6 +1054,7 @@ def sync_live_matches(db: Session, client: ApiFootballClient) -> LiveSyncReport:
         match.home_score = goals.get("home")
         match.away_score = goals.get("away")
         store_halftime(match, fixture_row)
+        store_match_stats(match, fixture_row)
         match.live_synced_at = None
         report.finished += 1
         report.stuck_resolved += 1

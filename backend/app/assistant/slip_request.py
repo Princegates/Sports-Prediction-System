@@ -67,7 +67,9 @@ def _catalog_outcomes() -> list:
         btts_yes=0.55, btts_no=0.45, correct_score_probabilities={"1-0": 0.11, "1-1": 0.09},
         data_quality_score=1.0,
         model_breakdown={"poisson": {"lambda_home": 1.6, "lambda_away": 1.1, "lambda_home_ht": 0.7,
-                                    "lambda_away_ht": 0.5, "lambda_home_corners": 6.0, "lambda_away_corners": 4.5}},
+                                    "lambda_away_ht": 0.5, "lambda_home_corners": 6.0, "lambda_away_corners": 4.5,
+                                    "lambda_home_shots": 13.0, "lambda_away_shots": 10.5,
+                                    "lambda_home_sot": 4.6, "lambda_away_sot": 3.6}},
     )
     return list(outcomes_from_prediction(synthetic))
 
@@ -264,7 +266,7 @@ Reply with ONE JSON object and nothing else. Keys (omit one, or use null, when t
 - "max_legs": integer 1-{MAX_LEGS}, how many games.
 - "add_games": integer 1-{MAX_LEGS}, ONLY for "refine" when the whole change is adding that many MORE games to the slip on screen ("add 3 more games"). The builder keeps the games already on the slip and finds that many new ones. If they also change anything else in the same message (drop a team, another league, safer...), don't use it: return the full new settings with "max_legs" instead.
 - "min_probability": number 0.5-0.95, the lowest model chance for a game. "safe"/"banker"/"very likely"/"sure" -> 0.85; "likely"/"good chance"/"fairly safe" -> 0.75; "balanced" -> 0.65; "risky"/"long shots"/"high reward" -> 0.5-0.6. Make a slip "safer" by raising it about 0.1, "riskier" by lowering it about 0.1.
-- "markets": market names taken EXACTLY from the list below, only when the person names or clearly means a type of bet. Synonyms: goals/overs -> the Total Goals names; BTTS/GG/both score -> Both Teams To Score; no BTTS/NG -> Both Teams To Score (No); DC/1X/X2/12 -> Double Chance; 1X2/winner/win -> Match Result; DNB -> Draw No Bet; HT/first half -> the "HT" names; second half -> the "2H" names; handicap lines; corners. Leave empty to let the builder mix bet types.
+- "markets": market names taken EXACTLY from the list below, only when the person names or clearly means a type of bet. Synonyms: goals/overs -> the Total Goals names; BTTS/GG/both score -> Both Teams To Score; no BTTS/NG -> Both Teams To Score (No); DC/1X/X2/12 -> Double Chance; 1X2/winner/win -> Match Result; DNB -> Draw No Bet; HT/first half -> the "HT" names; second half -> the "2H" names; handicap lines; corners; shots/shots on target -> the "Shots" names. Leave empty to let the builder mix bet types.
 - "leagues": league names taken EXACTLY from the league list below ("EPL"/"prem" -> English Premier League, "UCL" -> the Champions League name, etc.).
 - "teams": up to {MAX_TEAMS} team names in their common full English form ("Man U" -> "Manchester United", "Spurs" -> "Tottenham Hotspur", "Barca" -> "Barcelona"). The builder keeps only games involving these teams. Only when they ask for specific teams.
 - "date_from" and "date_to": "YYYY-MM-DD", a single day (both the same) or a span. Today up to {MAX_DAYS_AHEAD} days ahead only. "today"/"tonight" -> today; "tomorrow"; "Saturday"; "this weekend" -> the coming Saturday to Sunday; "midweek" -> Tuesday to Thursday; "next week" -> next Monday to Sunday; "next 3 days" -> today to today+2.

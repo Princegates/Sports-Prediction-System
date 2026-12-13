@@ -15,6 +15,7 @@ groups -- that cross-market comparison is the entire point of spec section
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from functools import lru_cache
 from types import SimpleNamespace
@@ -572,6 +573,79 @@ def corners_outcomes(lambda_home_corners: float, lambda_away_corners: float, mat
     return [o for o in outcomes if matches_available >= o.min_data_requirement]
 
 
+TOTAL_SHOTS_LINES = ("20.5", "22.5", "24.5", "26.5")
+TOTAL_SHOTS_ON_TARGET_LINES = ("6.5", "7.5", "8.5", "9.5")
+TEAM_SHOTS_ON_TARGET_LINES = ("2.5", "3.5", "4.5", "5.5")
+_MAX_SHOTS = 80
+
+
+def _poisson_at_most(k: int, lam: float) -> float:
+    """P(X <= k) for X ~ Poisson(lam)."""
+
+    term = total = math.exp(-lam)
+    for i in range(1, k + 1):
+        term *= lam / i
+        total += term
+    return min(1.0, total)
+
+
+def shots_outcomes(lambda_home: float, lambda_away: float, matches_available: int) -> list[Outcome]:
+    """Total Shots over/under, from shots_model's two independent Poissons (their sum is Poisson too)."""
+
+    total = lambda_home + lambda_away
+    outcomes: list[Outcome] = []
+    for line in TOTAL_SHOTS_LINES:
+        under = _poisson_at_most(int(float(line)), total)
+        outcomes += [
+            Outcome(f"Total Shots {line}", f"Over {line}", 1 - under, f"shots_ou_{line}", 5,
+                    f"The two teams have more than {line} shots between them."),
+            Outcome(f"Total Shots {line}", f"Under {line}", under, f"shots_ou_{line}", 5,
+                    f"The two teams have fewer than {line} shots between them."),
+        ]
+    return [o for o in outcomes if matches_available >= o.min_data_requirement]
+
+
+def shots_on_target_outcomes(lambda_home: float, lambda_away: float, matches_available: int) -> list[Outcome]:
+    """Total Shots on Target over/under, each team's shots on target over/under, and Most Shots on Target -- from
+    shots_model's two independent Poissons."""
+
+    outcomes: list[Outcome] = []
+    for line in TOTAL_SHOTS_ON_TARGET_LINES:
+        under = _poisson_at_most(int(float(line)), lambda_home + lambda_away)
+        outcomes += [
+            Outcome(f"Total Shots on Target {line}", f"Over {line}", 1 - under, f"sot_ou_{line}", 5,
+                    f"The two teams have more than {line} shots on target between them."),
+            Outcome(f"Total Shots on Target {line}", f"Under {line}", under, f"sot_ou_{line}", 5,
+                    f"The two teams have fewer than {line} shots on target between them."),
+        ]
+    for side, lam in (("Home", lambda_home), ("Away", lambda_away)):
+        team = "home" if side == "Home" else "away"
+        for line in TEAM_SHOTS_ON_TARGET_LINES:
+            under = _poisson_at_most(int(float(line)), lam)
+            outcomes += [
+                Outcome(f"{side} Shots on Target {line}", f"Over {line}", 1 - under, f"{team}_sot_ou_{line}", 5,
+                        f"The {team} team has more than {line} shots on target."),
+                Outcome(f"{side} Shots on Target {line}", f"Under {line}", under, f"{team}_sot_ou_{line}", 5,
+                        f"The {team} team has fewer than {line} shots on target."),
+            ]
+    home_pmf = [_poisson_at_most(k, lambda_home) - (_poisson_at_most(k - 1, lambda_home) if k else 0.0)
+                for k in range(31)]
+    away_pmf = [_poisson_at_most(k, lambda_away) - (_poisson_at_most(k - 1, lambda_away) if k else 0.0)
+                for k in range(31)]
+    home_more = sum(home_pmf[h] * away_pmf[a] for h in range(31) for a in range(h))
+    away_more = sum(home_pmf[h] * away_pmf[a] for a in range(31) for h in range(a))
+    equal = max(0.0, 1.0 - home_more - away_more)
+    outcomes += [
+        Outcome("Most Shots on Target", "Home", home_more, "most_sot", 5,
+                "The home team has more shots on target than the away team."),
+        Outcome("Most Shots on Target", "Away", away_more, "most_sot", 5,
+                "The away team has more shots on target than the home team."),
+        Outcome("Most Shots on Target", "Equal", equal, "most_sot", 5,
+                "Both teams have the same number of shots on target."),
+    ]
+    return [o for o in outcomes if matches_available >= o.min_data_requirement]
+
+
 # How each half's markets word their definitions. The outcomes themselves are
 # identical in shape -- only what "ahead" means differs: ahead on the board at
 # the break, versus out-scoring the other side within the second half alone.
@@ -1078,6 +1152,14 @@ def outcomes_from_prediction(prediction) -> list[Outcome]:
     if lambda_home_corners is not None and lambda_away_corners is not None:
         outcomes += corners_outcomes(lambda_home_corners, lambda_away_corners, matches_available)
 
+    lambda_home_shots, lambda_away_shots = poisson.get("lambda_home_shots"), poisson.get("lambda_away_shots")
+    if lambda_home_shots is not None and lambda_away_shots is not None:
+        outcomes += shots_outcomes(lambda_home_shots, lambda_away_shots, matches_available)
+
+    lambda_home_sot, lambda_away_sot = poisson.get("lambda_home_sot"), poisson.get("lambda_away_sot")
+    if lambda_home_sot is not None and lambda_away_sot is not None:
+        outcomes += shots_on_target_outcomes(lambda_home_sot, lambda_away_sot, matches_available)
+
     return outcomes
 
 
@@ -1110,6 +1192,7 @@ def full_registry_market_count() -> int:
                 "lambda_home": 1.6, "lambda_away": 1.1,
                 "lambda_home_ht": 0.7, "lambda_away_ht": 0.5,
                 "lambda_home_corners": 6.0, "lambda_away_corners": 4.5,
+                "lambda_home_shots": 13.0, "lambda_away_shots": 10.5, "lambda_home_sot": 4.6, "lambda_away_sot": 3.6,
             },
         },
     )

@@ -73,6 +73,7 @@ def _grade_legs(db: Session, legs: list[dict]) -> list[str] | None:
             away_score=match.away_score,
             ht_home_score=match.ht_home_score,
             ht_away_score=match.ht_away_score,
+            stats=match,
         )
         if verdict is True:
             leg_results.append(RESULT_WON)
@@ -144,6 +145,7 @@ def settle_featured_pick(db: Session, pick: FeaturedPick) -> bool:
         away_score=match.away_score,
         ht_home_score=match.ht_home_score,
         ht_away_score=match.ht_away_score,
+        stats=match,
     )
     if verdict is None and regrade:
         return False
