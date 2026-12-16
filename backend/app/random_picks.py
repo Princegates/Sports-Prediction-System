@@ -80,6 +80,7 @@ def generate_cadence(db: Session, cadence: str, *, dry_run: bool = False) -> lis
             leagues=AI_PICKS_LEAGUES,
             # Many kinds of bet, none more than twice -- not a slip of goal lines.
             whole_catalog=True, max_per_kind=AI_PICKS_MAX_PER_KIND,
+            no_shots=True,  # AI Picks don't use shots markets
         )
         source = _source(cadence, n)
 

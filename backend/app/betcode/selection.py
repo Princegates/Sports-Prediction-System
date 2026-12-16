@@ -947,6 +947,7 @@ def select_floor_leg_slip(
     *,
     exclude_match_ids: frozenset[int] = frozenset(),
     max_per_kind: int | None = None,
+    no_shots: bool = False,
 ) -> SelectionResult:
     """Picks between ``min_legs`` and ``max_legs`` legs (one per match) whose
     combined odds clear ``target_min_odds`` -- scripts/generate_high_risk_slips.py's
@@ -976,7 +977,7 @@ def select_floor_leg_slip(
         pool = _build_random_pool(
             db, min_probability=criteria.min_probability, markets=criteria.markets, leagues=criteria.leagues,
             league=criteria.league, days_ahead=criteria.days_ahead, exclude_match_ids=exclude_match_ids,
-            whole_catalog=not criteria.markets,
+            whole_catalog=not criteria.markets, no_shots=no_shots,
         )
         prices = _latest_prices_for(db, pool)
         candidates = [
@@ -1519,6 +1520,10 @@ def select_legs_featuring_every_market(
     )
 
 
+def _is_shots_market(market: str) -> bool:
+    return "Shots" in market
+
+
 def _build_random_pool(
     db: Session,
     *,
@@ -1535,6 +1540,7 @@ def _build_random_pool(
     exclude_legs: frozenset[tuple[int, str]] = frozenset(),
     whole_catalog: bool = False,
     team_driven: bool = False,
+    no_shots: bool = False,
 ) -> dict[int, list[Leg]]:
     """Like build_confidence_candidates, but keyed by match_id with every
     qualifying *market* kept, not collapsed to the single strongest one.
@@ -1623,6 +1629,7 @@ def _build_random_pool(
             o for o in _honest_outcomes(prediction, calibration, match, favourites)
             if o.probability >= min_probability and _wanted(o, markets, whole_catalog) and _team_driven(o, rates)
             and (o.market, o.selection) not in avoid and (o.market, None) not in avoid
+            and not (no_shots and _is_shots_market(o.market))
         ]
         if not outcomes:
             continue
@@ -1680,6 +1687,7 @@ def select_random_legs(
     team_driven: bool = False,
     max_per_kind: int | None = None,
     top_first: bool = False,
+    no_shots: bool = False,
 ) -> ConfidencePick:
     """select_legs_by_confidence's random sibling: the same qualifying
     matches (_build_random_pool -- one *match* per leg, a wanted market,
@@ -1702,7 +1710,7 @@ def select_random_legs(
     pool = _build_random_pool(
         db, min_probability=min_probability, markets=markets, leagues=leagues, league=league, teams=teams, avoid=avoid, days_ahead=days_ahead,
         date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids, exclude_legs=exclude_legs,
-        whole_catalog=whole_catalog, team_driven=team_driven,
+        whole_catalog=whole_catalog, team_driven=team_driven, no_shots=no_shots,
     )
 
     if not pool:
@@ -1800,6 +1808,7 @@ def select_band_legs(
     exclude_match_ids: frozenset[int] = frozenset(),
     whole_catalog: bool = False,
     max_per_kind: int | None = None,
+    no_shots: bool = False,
 ) -> ConfidencePick:
     """A slip whose every leg sits inside one probability band --
     ``min_probability`` <= leg < ``max_probability`` -- which is what makes
@@ -1827,6 +1836,7 @@ def select_band_legs(
     pool = _build_random_pool(
         db, min_probability=min_probability, markets=markets, leagues=leagues, league=None,
         days_ahead=days_ahead, exclude_match_ids=exclude_match_ids, whole_catalog=whole_catalog,
+        no_shots=no_shots,
     )
     candidates = sorted(
         (leg for legs in pool.values() for leg in legs if leg.model_probability < max_probability),

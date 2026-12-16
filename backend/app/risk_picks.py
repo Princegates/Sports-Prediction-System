@@ -136,6 +136,7 @@ def _build(
                 leagues=AI_PICKS_LEAGUES, days_ahead=days, exclude_match_ids=exclude,
                 # Many kinds of bet, none more than twice -- not a slip of goal lines.
                 whole_catalog=True, max_per_kind=AI_PICKS_MAX_PER_KIND,
+                no_shots=True,  # AI Picks don't use shots markets
             )
             if len(result.legs) >= MIN_LEGS:
                 return result, days

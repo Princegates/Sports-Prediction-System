@@ -146,3 +146,63 @@ def test_a_corners_leg_settles_once_the_stats_arrive(db_session):
     report = sync_live_matches(db_session, ScriptedClient({7001: _row(7001)}))
     assert report.halftimes_filled == 1
     assert settle_admin_pick(db_session, pick) is True and pick.result == "won"  # 7 + 4 = 11 corners
+
+
+# --- AI Picks never use shots markets ---------------------------------------------------------------------------
+
+def test_the_ai_picks_slips_never_use_shots_markets(db_session):
+    """Shots markets are for AI Generation and the Markets page; the scheduled AI Picks (risk tiers, random picks,
+    high-odds slips) leave them out -- even when shots are the only kind left."""
+
+    from app.betcode.selection import (
+        AI_PICKS_MAX_PER_KIND, SlipCriteria, select_band_legs, select_floor_leg_slip, select_random_legs,
+    )
+    from app.db.models import MatchOdds
+    from tests.test_select_band_legs import add_matches
+
+    games = add_matches(db_session, 30, 0.55, 0.25, 0.20, full_catalog=True, hours_ahead=30)
+    for p in db_session.query(__import__("app.db.models", fromlist=["Prediction"]).Prediction).all():
+        p.model_breakdown = {**p.model_breakdown, "poisson": {
+            **p.model_breakdown["poisson"], "lambda_home_shots": 13.0, "lambda_away_shots": 10.5,
+            "lambda_home_sot": 4.6, "lambda_away_sot": 3.6}}
+    db_session.commit()
+    from app.betcode.selection import _build_random_pool as pool_of
+
+    # A price on every pick on offer, shots included, as real odds imports give.
+    for legs in pool_of(db_session, min_probability=0.5, markets=(), leagues=(), league=None, days_ahead=3,
+                        whole_catalog=True).values():
+        for leg in legs:
+            db_session.add(MatchOdds(match_id=leg.match_id, bookmaker="Bet9ja", market=leg.market,
+                                     selection=leg.selection, decimal_odds=round(0.95 / leg.model_probability, 2)))
+    db_session.commit()
+
+    # Without the rule, shots markets are candidates; with it, none are (so the rule is what keeps them out).
+    from app.betcode.selection import _build_random_pool
+
+    def pool_markets(no_shots):
+        pool = _build_random_pool(db_session, min_probability=0.55, markets=(), leagues=(), league=None,
+                                  days_ahead=3, whole_catalog=True, no_shots=no_shots)
+        return {leg.market for legs in pool.values() for leg in legs}
+
+    assert any("Shots" in m for m in pool_markets(False))
+    assert not any("Shots" in m for m in pool_markets(True))
+
+    band = select_band_legs(db_session, min_probability=0.55, max_probability=0.9, min_legs=10, max_legs=15,
+                            days_ahead=3, whole_catalog=True, max_per_kind=AI_PICKS_MAX_PER_KIND, no_shots=True)
+    rand = select_random_legs(db_session, min_probability=0.55, min_legs=10, max_legs=15, days_ahead=3,
+                              whole_catalog=True, max_per_kind=AI_PICKS_MAX_PER_KIND, no_shots=True)
+    jackpot = select_floor_leg_slip(db_session, SlipCriteria(bookmaker="system", target_odds=5, days_ahead=3), 2, 10, 5,
+                                    max_per_kind=AI_PICKS_MAX_PER_KIND, no_shots=True)
+    for slip in (band, rand, jackpot):
+        assert slip.legs and not any("Shots" in leg.market for leg in slip.legs)
+
+
+def test_the_ai_picks_jobs_ask_for_no_shots():
+    import inspect
+    from pathlib import Path
+
+    from app import random_picks, risk_picks
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "generate_high_risk_slips.py"
+    for source in (inspect.getsource(risk_picks), inspect.getsource(random_picks), script.read_text()):
+        assert "no_shots=True" in source

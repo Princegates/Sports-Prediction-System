@@ -99,6 +99,7 @@ def main() -> None:
                 exclude_match_ids=frozenset(used_match_ids),
                 # Many kinds of bet, none more than twice -- not a slip of goal lines.
                 max_per_kind=AI_PICKS_MAX_PER_KIND,
+                no_shots=True,  # AI Picks don't use shots markets
             )
             source = f"{SOURCE_PREFIX}{index}"
 
