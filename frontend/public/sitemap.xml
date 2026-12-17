@@ -184,16 +184,6 @@
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://soccaintel.com/predict/29944-sabah-fa-vs-sumqayt</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/29945-qarabag-vs-kapaz</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://soccaintel.com/predict/66295-wisla-plock-vs-lech-poznan</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -1560,6 +1550,16 @@
   </url>
   <url>
     <loc>https://soccaintel.com/predict/22183-gd-estoril-vs-fc-alverca</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/80051-cardiff-met-vs-barry-town</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/80052-ammanford-afc-vs-trefelin</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
