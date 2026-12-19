@@ -1524,6 +1524,22 @@ def _is_shots_market(market: str) -> bool:
     return "Shots" in market
 
 
+# Risk goes on the strong teams, not the close games. A game's strength is its favourite's win chance; the closer the
+# game, the likelier every pick on it must be: a game with no real favourite (50% or less) only takes picks of 65% and
+# up (double chance, a safe goal line), while a strong favourite (70%+) can carry a riskier bet -- a handicap, a win by
+# two. In between the floor falls in a straight line. A clear favourite (app.betcode.top_clubs) counts as strong.
+STRENGTH_CLOSE_GAME = 0.50
+STRENGTH_SAFE_FLOOR = 0.65
+STRENGTH_FLOOR_SLOPE = 1.5
+
+
+def strength_floor(favourite_win: float) -> float:
+    """The lowest chance a pick on a game may have, given its favourite's win chance (see STRENGTH_CLOSE_GAME)."""
+
+    floor = STRENGTH_SAFE_FLOOR - STRENGTH_FLOOR_SLOPE * (favourite_win - STRENGTH_CLOSE_GAME)
+    return round(min(STRENGTH_SAFE_FLOOR, max(0.0, floor)), 4)
+
+
 def _build_random_pool(
     db: Session,
     *,
@@ -1541,6 +1557,7 @@ def _build_random_pool(
     whole_catalog: bool = False,
     team_driven: bool = False,
     no_shots: bool = False,
+    by_strength: bool | None = None,
 ) -> dict[int, list[Leg]]:
     """Like build_confidence_candidates, but keyed by match_id with every
     qualifying *market* kept, not collapsed to the single strongest one.
@@ -1577,8 +1594,13 @@ def _build_random_pool(
     ``exclude_match_ids``: (match_id, market) pairs already shown, dropped
     from the pool while the match itself stays in it -- so a refresh can
     keep a game but move it to a different market, not only swap games.
+
+    ``by_strength`` (default: when no market was chosen) keeps risky picks to the games with a strong favourite --
+    see strength_floor. Markets the member chose are not second-guessed.
     """
 
+    if by_strength is None:
+        by_strength = not markets
     start, end = _match_window(days_ahead, date_from, date_to)
 
     match_query = (
@@ -1625,9 +1647,13 @@ def _build_random_pool(
     pool: dict[int, list[Leg]] = {}
     for match_id, prediction in latest_prediction.items():
         match = by_id[match_id]
+        floor = min_probability
+        if by_strength and favourites.side(match, prediction) is None:
+            favourite_win = max(prediction.home_win or 0.0, prediction.away_win or 0.0)
+            floor = max(floor, strength_floor(favourite_win))
         outcomes = [
             o for o in _honest_outcomes(prediction, calibration, match, favourites)
-            if o.probability >= min_probability and _wanted(o, markets, whole_catalog) and _team_driven(o, rates)
+            if o.probability >= floor and _wanted(o, markets, whole_catalog) and _team_driven(o, rates)
             and (o.market, o.selection) not in avoid and (o.market, None) not in avoid
             and not (no_shots and _is_shots_market(o.market))
         ]
@@ -1999,6 +2025,7 @@ def select_legs_accumulator(
     pool = _build_random_pool(
         db, min_probability=floor, markets=markets, leagues=leagues, league=league, teams=teams, avoid=avoid, days_ahead=days_ahead,
         date_from=date_from, date_to=date_to, exclude_match_ids=exclude_match_ids, exclude_legs=exclude_legs,
+        by_strength=markets == ACCUMULATOR_MARKETS,
     )
 
     rates = typical_rates(db)
