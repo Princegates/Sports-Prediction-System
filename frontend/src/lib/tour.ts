@@ -352,3 +352,18 @@ export function shouldAutoShowTour(user: { id: number; role: string }): boolean 
 
 /** Event the account menu fires to reopen the tour from anywhere. */
 export const OPEN_TOUR_EVENT = "open-tour";
+
+/** Whether the tour is on screen right now, and the event fired when that changes -- so the "new winning slip"
+ * pop-up waits for the tour instead of opening on top of it. */
+export const TOUR_STATE_EVENT = "tour-state";
+let tourOpen = false;
+
+export function isTourOpen(): boolean {
+  return tourOpen;
+}
+
+export function setTourOpen(open: boolean): void {
+  if (open === tourOpen) return;
+  tourOpen = open;
+  window.dispatchEvent(new Event(TOUR_STATE_EVENT));
+}

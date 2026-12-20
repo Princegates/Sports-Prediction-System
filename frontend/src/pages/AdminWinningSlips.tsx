@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
-import { deleteWinningSlip, fetchAdminWinningSlips, postWinningSlip, updateWinningSlip } from "../api";
+import {
+  deleteWinningSlip,
+  fetchAdminWinningSlips,
+  fetchWinningSlipNotifyPreview,
+  notifyWinningSlip,
+  postWinningSlip,
+  updateWinningSlip,
+} from "../api";
 import { ErrorState } from "../components/ErrorState";
 import { WinningSlipForm } from "../components/WinningSlipForm";
 import { WinningSlipThumb } from "../components/WinningSlipThumb";
@@ -10,6 +17,49 @@ const STATUS_LABEL: Record<AdminWinningSlip["status"], string> = {
   pending: "Waiting for review",
   not_shown: "Hidden",
 };
+
+/** Emails the members who used the site in the last 14 days that this slip is up -- after showing how many it
+ * would reach and asking. Nobody is emailed twice about the same slip (backend app/winning_slip_notify.py). */
+function NotifyMembersButton({ slipId }: { slipId: number }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function handleNotify() {
+    setBusy(true);
+    setResult(null);
+    try {
+      const preview = await fetchWinningSlipNotifyPreview(slipId);
+      if (preview.count === 0) {
+        setResult({ ok: true, text: `Nobody left to email -- everyone active in the last ${preview.active_days} days has heard about this slip.` });
+        return;
+      }
+      const people = `${preview.count} member${preview.count === 1 ? "" : "s"}`;
+      const ok = window.confirm(
+        `Email ${people} who used the site in the last ${preview.active_days} days?\n\n` +
+          `Subject: ${preview.subject}\n\n${preview.body}`,
+      );
+      if (!ok) return;
+      const { queued } = await notifyWinningSlip(slipId);
+      setResult({
+        ok: true,
+        text: queued === 0 ? "Nobody to email right now." : `Emailing ${queued} member${queued === 1 ? "" : "s"} now.`,
+      });
+    } catch (err) {
+      setResult({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <button type="button" className="btn btn-sm" onClick={handleNotify} disabled={busy}>
+        {busy ? "Checking…" : "Notify members"}
+      </button>
+      {result && <span className={result.ok ? "setting-help" : "auth-error"} role="status">{result.text}</span>}
+    </>
+  );
+}
 
 /**
  * Admin -> Winning slips. Post the team's own winning slips (live straight
@@ -71,6 +121,7 @@ export function AdminWinningSlips() {
                 {s.published ? "Hide" : "Show"}
               </button>
             )}
+            {s.status === "live" && <NotifyMembersButton slipId={s.id} />}
             <button
               className="btn ghost btn-sm admin-delete-btn"
               onClick={() => window.confirm("Delete this winning slip for good?") && act(() => deleteWinningSlip(s.id))}
@@ -90,7 +141,9 @@ export function AdminWinningSlips() {
           <h1 style={{ fontSize: 22, margin: 0 }}>Winning slips</h1>
           <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: "4px 0 0" }}>
             Won SportyBet slips on the public home page, every member's Dashboard and AI Picks. Yours go live as soon
-            as you post them; members' wait for your review below.
+            as you post them; members' wait for your review below. A new live slip pops up once for every member and
+            stays as a Dashboard banner until they open it; "Notify members" also emails the members who used the site
+            in the last 14 days.
           </p>
         </div>
       </div>

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { fetchFreePicks, fetchMostLikely, fetchTodaysPredictions, fetchWinningSlips } from "../api";
 import { leagueLabel, useLeague } from "../components/AppShell";
 import { EmailActivationPanel } from "../components/EmailActivationPanel";
+import { NewWinningSlipBanner } from "../components/NewWinningSlip";
 import { CardGridSkeleton } from "../components/LoadingSkeleton";
 import { EmptyState } from "../components/EmptyState";
 import { ErrorState } from "../components/ErrorState";
@@ -173,6 +174,7 @@ export function Dashboard() {
   return (
     <div>
       <EmailActivationPanel />
+      <NewWinningSlipBanner />
       <NoticeBanner />
       <InstallAppCard dismissible />
       <section className="hero">

@@ -10,6 +10,7 @@ import { ChatDock } from "./ChatDock";
 import { MobileBottomNav } from "./MobileBottomNav";
 import { ThemeToggle } from "./ThemeToggle";
 import { TourDialog } from "./TourDialog";
+import { NewWinningSlipPopup } from "./NewWinningSlip";
 import { OPEN_TOUR_EVENT, tourTargetFor } from "../lib/tour";
 import { useAuth } from "../lib/AuthContext";
 
@@ -332,6 +333,8 @@ export function AppShell() {
       <ChatDock />
 
       <TourDialog />
+
+      <NewWinningSlipPopup />
 
       <MobileBottomNav />
     </LeagueContext.Provider>

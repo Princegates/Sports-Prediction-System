@@ -1160,6 +1160,19 @@ export interface PickExplanation {
 }
 
 /** Admin -> Users: who the "come back" reminder would reach now (app/reengagement.py), and the email. */
+export interface NewWinningSlip {
+  slip: WinningSlip | null;
+  show_popup: boolean;
+}
+
+export interface WinningSlipNotifyPreview {
+  count: number;
+  sample: string[];
+  subject: string;
+  body: string;
+  active_days: number;
+}
+
 export interface ReminderPreview {
   count: number;
   sample: string[];

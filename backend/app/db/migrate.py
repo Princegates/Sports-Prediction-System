@@ -103,6 +103,9 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("users", "notify_weekly_picks", "BOOLEAN DEFAULT TRUE"),
     # Opt-out for the "come back" reminder (app.reengagement) -- DEFAULT TRUE, like notify_weekly_picks.
     ("users", "notify_reminders", "BOOLEAN DEFAULT TRUE"),
+    # Which new winning slip a member has had the pop-up for / has opened (app.winning_slips.new_for).
+    ("users", "winning_slip_popup_id", "INTEGER"),
+    ("users", "winning_slip_seen_id", "INTEGER"),
     # An admin's explicit choice to include this settled pick in the public
     # track record -- DEFAULT FALSE, unlike notify_weekly_picks above: every
     # pre-existing settled pick starts unfeatured rather than instantly

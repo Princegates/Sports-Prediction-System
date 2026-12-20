@@ -89,3 +89,47 @@ def _fields(slip: WinningSlip) -> dict:
         status=winning_slip_status(slip),
         created_at=slip.created_at,
     )
+
+
+# --- "a new winning slip is up" ---------------------------------------------------------------------------------
+
+# A winning slip counts as new for this long after it was posted; an older one never pops up for anyone, so a member
+# who joins next month isn't greeted by last month's win.
+NEW_SLIP_DAYS = 14
+
+
+def newest_slip(db) -> WinningSlip | None:
+    """The newest published winning slip posted in the last NEW_SLIP_DAYS, or None."""
+
+    import datetime as dt
+
+    from sqlalchemy import select
+
+    from app.timeutil import utcnow
+
+    return db.execute(
+        select(WinningSlip)
+        .where(WinningSlip.published.is_(True), WinningSlip.created_at >= utcnow() - dt.timedelta(days=NEW_SLIP_DAYS))
+        .order_by(WinningSlip.created_at.desc(), WinningSlip.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def new_for(db, user: User) -> tuple[WinningSlip | None, bool]:
+    """The new winning slip ``user`` hasn't opened yet (None when there is none), and whether they still get the
+    pop-up for it. Each member gets the pop-up once per slip; the Dashboard banner stays until they open it."""
+
+    slip = newest_slip(db)
+    if slip is None or (user.winning_slip_seen_id or 0) >= slip.id:
+        return None, False
+    return slip, (user.winning_slip_popup_id or 0) < slip.id
+
+
+def mark(db, user: User, slip_id: int, *, opened: bool) -> None:
+    """Records that ``user`` had the pop-up for ``slip_id`` -- and, with ``opened``, that they opened it. Never moves
+    back to an older slip. Commits."""
+
+    user.winning_slip_popup_id = max(user.winning_slip_popup_id or 0, slip_id)
+    if opened:
+        user.winning_slip_seen_id = max(user.winning_slip_seen_id or 0, slip_id)
+    db.commit()

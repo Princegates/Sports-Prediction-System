@@ -90,6 +90,10 @@ class User(Base):
     # Opt-out for the "come back" reminder an admin sends to members who haven't used the site in a while
     # (app.reengagement). On by default, like notify_weekly_picks; switched off on the Profile page.
     notify_reminders: Mapped[bool] = mapped_column(Boolean, default=True)
+    # The newest winning slip this member has had the "new winning slip" pop-up for, and the newest one they have
+    # opened -- the Dashboard banner stays until they open it (app.winning_slips.new_for).
+    winning_slip_popup_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    winning_slip_seen_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     # Set once, when the emailed confirmation link is used (routes_auth.
     # verify_email). The signup trial and the referee's referral bonus wait

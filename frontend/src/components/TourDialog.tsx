@@ -6,8 +6,7 @@ import {
   markTourShownThisVisit,
   setTourOptOut,
   shouldAutoShowTour,
-  type TourStep,
-} from "../lib/tour";
+  type TourStep, setTourOpen } from "../lib/tour";
 import { useAuth } from "../lib/AuthContext";
 import { AiGenerate, ChartLine, Close, Home, Live, Locked, PinFilled, Search, SettingsIcon, ShoppingCatalog, Trophy, UserAvatar } from "./icons";
 import { Mascot } from "./Mascot";
@@ -133,6 +132,12 @@ export function TourDialog() {
     // a new object for the same person and must not restart the countdown.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  // Tell the rest of the app (the "new winning slip" pop-up waits for the tour).
+  useEffect(() => {
+    setTourOpen(open);
+    return () => setTourOpen(false);
+  }, [open]);
 
   // "Take the tour" in the account menu.
   useEffect(() => {

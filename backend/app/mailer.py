@@ -308,6 +308,31 @@ def comeback_message(
     return "Big games this week -- your picks are waiting", body
 
 
+def winning_slip_message(
+    name: str | None, caption: str, won_on, site_url: str | None = None, telegram_url: str | None = None,
+) -> tuple[str, str]:
+    """Subject and body for the "new winning slip" email an admin sends to members who used the site in the last two
+    weeks (app.winning_slip_notify): a slip built on our picks just won, see it on the site, and how to stop these
+    emails. The screenshot itself stays on the site."""
+
+    where = site_url or "the site"
+    first = (name or "").strip().split(" ")[0]
+    hello = f"Hi {first},\n\n" if first else "Hi,\n\n"
+    what = f'"{caption.strip()}"' if caption and caption.strip() else "A new slip"
+    when = f" (won {won_on.strftime('%d %b %Y').lstrip('0')})" if won_on else ""
+    telegram = f"Free picks every day on Telegram: {telegram_url}\n\n" if telegram_url else ""
+    body = (
+        f"{hello}"
+        f"{what}{when} just landed -- a winning slip built on our picks is up on the site.\n\n"
+        f"See it on your Dashboard: {where}\n\n"
+        "Today's AI Picks and AI Generation are waiting there too.\n\n"
+        f"{telegram}"
+        "Every pick is our model's estimate, not a promise -- please play responsibly. 18+.\n\n"
+        "Don't want these emails? Turn off picks emails under Profile -> Email on the site.\n"
+    )
+    return "A new winning slip just landed", body
+
+
 def pricing_announcement_message(price_label: str, site_url: str | None = None, whatsapp: str | None = None) -> tuple[str, str]:
     """Subject and body announcing the current price -- sent to every active
     account, not just ones without access, since someone already subscribed

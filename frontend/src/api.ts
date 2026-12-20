@@ -65,6 +65,8 @@ import type {
   AdminWinningSlip,
   WinningSlip,
   ReminderPreview,
+  NewWinningSlip,
+  WinningSlipNotifyPreview,
 } from "./types";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
@@ -271,6 +273,28 @@ export function updateWinningSlip(
 
 export function deleteWinningSlip(id: number): Promise<{ message: string }> {
   return del(`/api/admin/winning-slips/${id}`);
+}
+
+/** The newest winning slip this member hasn't opened yet, and whether they still get its pop-up. */
+export function fetchNewWinningSlip(): Promise<NewWinningSlip> {
+  return get("/api/winning-slips/new");
+}
+
+export function markWinningSlipPopupShown(id: number): Promise<{ message: string }> {
+  return post(`/api/winning-slips/${id}/popup-shown`, {});
+}
+
+export function markWinningSlipSeen(id: number): Promise<{ message: string }> {
+  return post(`/api/winning-slips/${id}/seen`, {});
+}
+
+/** Admin: who the "new winning slip" email would reach, and the email itself. */
+export function fetchWinningSlipNotifyPreview(id: number): Promise<WinningSlipNotifyPreview> {
+  return get(`/api/admin/winning-slips/${id}/notify-preview`);
+}
+
+export function notifyWinningSlip(id: number): Promise<{ queued: number }> {
+  return post(`/api/admin/winning-slips/${id}/notify`, {});
 }
 
 export function fetchLanding(): Promise<Landing> {

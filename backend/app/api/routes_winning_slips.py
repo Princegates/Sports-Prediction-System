@@ -15,13 +15,15 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
 from app.api.rate_limit import enforce_key
-from app.api.schemas import MessageOut, WinningSlipImageDataOut, WinningSlipIn, WinningSlipOut
+from app.api.schemas import MessageOut, NewWinningSlipOut, WinningSlipImageDataOut, WinningSlipIn, WinningSlipOut
 from app.db.models import AuditLog, User, WinningSlip
 from app.winning_slips import (
     MEMBER_DAILY_SUBMISSIONS,
     WinningSlipImageError,
     decode_image,
     image_data_url,
+    mark,
+    new_for,
     winning_slip_to_schema,
 )
 
@@ -65,6 +67,40 @@ def my_winning_slips(user: User = Depends(get_current_user), db: Session = Depen
         .order_by(WinningSlip.created_at.desc(), WinningSlip.id.desc())
     ).scalars()
     return [winning_slip_to_schema(s) for s in rows]
+
+
+@router.get("/new", response_model=NewWinningSlipOut)
+def new_winning_slip(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> NewWinningSlipOut:
+    """The newest winning slip this member hasn't opened yet (posted in the last 14 days), and whether they still get
+    the pop-up for it -- see app.winning_slips.new_for."""
+
+    slip, show_popup = new_for(db, user)
+    return NewWinningSlipOut(slip=winning_slip_to_schema(slip) if slip else None, show_popup=show_popup)
+
+
+def _published(slip_id: int, db: Session) -> WinningSlip:
+    slip = db.get(WinningSlip, slip_id)
+    if slip is None or not slip.published:
+        raise HTTPException(status_code=404, detail="Winning slip not found")
+    return slip
+
+
+@router.post("/{slip_id}/popup-shown", response_model=MessageOut)
+def winning_slip_popup_shown(
+    slip_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> MessageOut:
+    """The member closed the "new winning slip" pop-up without opening the slip: no more pop-up for it."""
+
+    mark(db, user, _published(slip_id, db).id, opened=False)
+    return MessageOut(message="ok")
+
+
+@router.post("/{slip_id}/seen", response_model=MessageOut)
+def winning_slip_seen(slip_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> MessageOut:
+    """The member opened the new winning slip: no more pop-up or Dashboard banner for it."""
+
+    mark(db, user, _published(slip_id, db).id, opened=True)
+    return MessageOut(message="ok")
 
 
 def _own(slip_id: int, user: User, db: Session) -> WinningSlip:

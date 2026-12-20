@@ -30,6 +30,8 @@ from app.api.schemas import (
     AdminMessageOut,
     AdminMessageResultOut,
     ReminderPreviewOut,
+    WinningSlipNotifyOut,
+    WinningSlipNotifyPreviewOut,
     ReminderSendOut,
     AccessCodeCreateIn,
     AccessCodeOut,
@@ -62,7 +64,7 @@ from app.api.routes_public import resolve_public_teaser_pick
 from app.api.serializers import access_code_to_schema, admin_pick_to_schema, admin_user_to_schema, featured_pick_to_schema, match_to_schema
 from app.betcode.selection import price_legs, resolve_legs_unpriced
 from app.config import get_settings
-from app import activity, app_settings, mailer, reengagement, slip_announcements, track_record
+from app import activity, app_settings, mailer, reengagement, slip_announcements, track_record, winning_slip_notify
 from app.db.session import SessionLocal
 from app.db.models import AccessCode, AccessGrant, AdminPick, AuditLog, BookingSlip, ChatMessage, FeaturedPick, LivePrediction, Match, Prediction, SlipAnnouncement, User, WinningSlip
 from app.winning_slips import WinningSlipImageError, admin_winning_slip_to_schema, decode_image, image_data_url, winning_slip_to_schema
@@ -358,6 +360,44 @@ def update_winning_slip(
     db.commit()
     db.refresh(slip)
     return winning_slip_to_schema(slip)
+
+
+@router.get("/winning-slips/{slip_id}/notify-preview", response_model=WinningSlipNotifyPreviewOut)
+def winning_slip_notify_preview(
+    slip_id: int, admin: User = Depends(require_superadmin), db: Session = Depends(get_db),
+) -> WinningSlipNotifyPreviewOut:
+    """How many members the "new winning slip" email about this slip would go to right now, a few of their
+    addresses, and the email itself -- shown before the admin presses send. See app.winning_slip_notify."""
+
+    slip = _get_winning_slip(slip_id, db)
+    if not slip.published:
+        raise HTTPException(status_code=400, detail="Only a slip that's live can be announced.")
+    p = winning_slip_notify.preview(db, slip)
+    return WinningSlipNotifyPreviewOut(count=p.count, sample=p.sample, subject=p.subject, body=p.body,
+                                       active_days=winning_slip_notify.ACTIVE_DAYS)
+
+
+@router.post("/winning-slips/{slip_id}/notify", response_model=WinningSlipNotifyOut)
+def notify_winning_slip(
+    slip_id: int, background: BackgroundTasks, admin: User = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+) -> WinningSlipNotifyOut:
+    """Emails members who used the site in the last 14 days that this winning slip is up. The emails go out after
+    this answers, one run at a time; nobody is emailed twice about the same slip."""
+
+    enforce_key(f"winning_slip_notify-user:{admin.id}", 10, 600)
+    if not mailer.is_configured(db):
+        raise HTTPException(status_code=400, detail=EMAIL_NOT_CONFIGURED)
+    slip = _get_winning_slip(slip_id, db)
+    if not slip.published:
+        raise HTTPException(status_code=400, detail="Only a slip that's live can be announced.")
+    count = len(winning_slip_notify.audience(db, slip.id))
+    if count == 0:
+        return WinningSlipNotifyOut(queued=0)
+    if not winning_slip_notify.start(db):
+        raise HTTPException(status_code=409, detail="Members are already being emailed -- give it a few minutes.")
+    background.add_task(winning_slip_notify.send_all, SessionLocal, slip.id, admin.id, admin.email)
+    return WinningSlipNotifyOut(queued=count)
 
 
 @router.delete("/winning-slips/{slip_id}", response_model=MessageOut)

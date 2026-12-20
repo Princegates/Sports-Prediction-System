@@ -1513,6 +1513,25 @@ class WinningSlipOut(BaseModel):
     created_at: dt.datetime
 
 
+class NewWinningSlipOut(BaseModel):
+    # The newest winning slip the member hasn't opened yet, or null.
+    slip: WinningSlipOut | None = None
+    # Whether they still get the pop-up for it (once per slip); the Dashboard banner shows until they open it.
+    show_popup: bool = False
+
+
+class WinningSlipNotifyPreviewOut(BaseModel):
+    count: int
+    sample: list[str]
+    subject: str
+    body: str
+    active_days: int
+
+
+class WinningSlipNotifyOut(BaseModel):
+    queued: int
+
+
 class AdminWinningSlipOut(WinningSlipOut):
     # Who shared it -- admin review only, never on the public list.
     submitted_by_email: str | None = None
