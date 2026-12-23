@@ -134,16 +134,6 @@
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://soccaintel.com/predict/22178-sporting-braga-vs-academico-de-viseu-fc</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/22180-sporting-cp-vs-gd-estoril</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://soccaintel.com/predict/26113-partizani-vs-af-elbasani</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -1105,6 +1095,46 @@
   </url>
   <url>
     <loc>https://soccaintel.com/predict/80542-gd-estoril-vs-cs-maritimo</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/6633-genoa-cfc-vs-ac-monza</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/6634-venezia-fc-vs-as-roma</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/2091-arsenal-fc-vs-brentford-fc</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/2094-brighton-hove-albion-fc-vs-afc-bournemouth</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/2095-nottingham-forest-fc-vs-hull-city-afc</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/2097-everton-fc-vs-aston-villa-fc</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/24379-ac-milan-vs-acf-fiorentina</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/2098-sunderland-afc-vs-liverpool-fc</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
