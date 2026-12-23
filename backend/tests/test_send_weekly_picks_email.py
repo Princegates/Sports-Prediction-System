@@ -122,8 +122,9 @@ def test_sends_to_opted_in_active_accounts_only(db_session, script, monkeypatch,
     to, subject, body = sent[0]
     assert to == "opted-in@example.com"
     assert subject == "This week's picks are up"
-    assert "Low Risk -- Weekly 10-Leg Accumulator (5-10 odds)" in body
-    assert "High Risk Jackpot #1 -- Weekly 17-Leg Accumulator (67+ odds)" in body
+    assert "* Low-Risk Weekly 10-Leg Accumulator (5-10 odds)" in body
+    assert "* High-Risk Jackpot #1 Weekly 17-Leg Accumulator (67+ odds)" in body
+    assert body.index("High-Risk") < body.index("Low-Risk")  # riskiest first
 
 
 def test_dry_run_sends_nothing(db_session, script, monkeypatch, capsys):
@@ -165,15 +166,15 @@ def test_weekly_picks_message_lists_each_label_and_links_back():
         site_url="https://soccaintel.com",
     )
     assert subject == "This week's picks are up"
-    assert "Low Risk -- Weekly 10-Leg Accumulator (5-10 odds)" in body
-    assert "Medium Risk -- Weekly 10-Leg Accumulator (11-20 odds)" in body
-    assert "https://soccaintel.com" in body
-    assert "Profile -> Email preferences" in body
+    assert "We have prepared two accumulator selections" in body
+    assert "* Medium-Risk Weekly 10-Leg Accumulator (11-20 odds)\n* Low-Risk Weekly 10-Leg Accumulator (5-10 odds)" in body
+    assert "Visit https://soccaintel.com, sign in to your account" in body
+    assert "Profile \u2192 Email Preferences" in body and "Thank you for being part of Socca Intelligence!" in body
 
 
 def test_weekly_picks_message_with_no_labels_says_so_rather_than_an_empty_list():
     _, body = mailer.weekly_picks_message([], site_url=None)
-    assert "nothing cleared this week's targets" in body
+    assert "Nothing cleared this week's targets" in body and "are now available" not in body
 
 
 def test_every_send_failing_exits_nonzero(db_session, script, monkeypatch):

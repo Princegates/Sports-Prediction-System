@@ -227,29 +227,51 @@ def slip_posted_message(slips: list[tuple[str, int]], site_url: str | None = Non
     return subject, body
 
 
+_RISK_ORDER = {"high": 0, "medium": 1, "low": 2}
+_COUNT_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
+
+
+def _weekly_label(label: str) -> str:
+    """"Low Risk -- Weekly Accumulator" as the email writes it: "Low-Risk Weekly Accumulator"."""
+
+    return " ".join(label.replace(" Risk -- ", "-Risk ").replace(" Risk ", "-Risk ").replace(" -- ", " ").split())
+
+
 def weekly_picks_message(labels: list[str], site_url: str | None = None) -> tuple[str, str]:
     """Subject and body for the weekly "this week's picks are up" nudge.
 
-    Takes each live AdminPick's own ``label`` verbatim (already a readable
-    one-liner -- "Low Risk -- Weekly Accumulator" and similar) rather than
-    recomputing anything from the legs. Names what's
-    live and its shape only -- never the legs themselves. Those are the
-    product, behind the login; an email is somewhere this project doesn't
-    control what happens to it once sent (forwarded, left in an inbox
-    someone else reads), so it stays a pointer back to the site rather than
-    a copy of what the site shows.
+    Lists each live AdminPick's own ``label`` (High, then Medium, then Low risk) rather than recomputing anything
+    from the legs. Names what's live and its shape only -- never the legs themselves. Those are the product, behind
+    the login; an email is somewhere this project doesn't control what happens to it once sent (forwarded, left in
+    an inbox someone else reads), so it stays a pointer back to the site rather than a copy of what the site shows.
     """
 
     where = site_url or "the site"
-    lines = "\n".join(f"  - {label}" for label in labels) if labels else (
-        "  (nothing cleared this week's targets -- check back next week)"
-    )
+    ordered = sorted(labels, key=lambda label: _RISK_ORDER.get(label.split(" ")[0].lower(), len(_RISK_ORDER)))
+    if ordered:
+        count = _COUNT_WORDS.get(len(ordered), str(len(ordered)))
+        what = "selection" if len(ordered) == 1 else "selections"
+        lines = "\n".join(f"* {_weekly_label(label)}" for label in ordered)
+        picks = (
+            f"We have prepared {count} accumulator {what} based on different risk profiles:\n\n"
+            f"{lines}\n\n"
+            "Each selection comes with its corresponding fixtures, predictions, and supporting analysis.\n\n"
+        )
+        opening = "This week's system-generated football accumulators are now available!\n\n"
+    else:
+        opening = "There are no new system-generated football accumulators this week.\n\n"
+        picks = "Nothing cleared this week's targets -- check back next week, or see today's picks on the site.\n\n"
     body = (
-        "This week's system accumulators are up.\n\n"
-        f"{lines}\n\n"
-        f"See the full picks, legs and reasoning at {where} -- sign in and open the Dashboard.\n\n"
-        "Model probabilities, never guarantees. A pick losing is not a bug.\n\n"
-        "Don't want this email? Turn it off any time from Profile -> Email preferences.\n"
+        f"{opening}"
+        f"{picks}"
+        "To view the complete picks, individual selections (legs), and the reasoning behind each prediction:\n\n"
+        f"Visit {where}, sign in to your account, and navigate to your Dashboard.\n\n"
+        "A quick reminder: Our predictions are based on model-generated probabilities, not guaranteed outcomes. "
+        "Football is unpredictable, and even the strongest statistical predictions can occasionally miss. A losing "
+        "selection does not necessarily indicate a system error.\n\n"
+        "You can manage or disable these email notifications at any time by navigating to "
+        "Profile \u2192 Email Preferences.\n\n"
+        "Thank you for being part of Socca Intelligence!\n"
     )
     return "This week's picks are up", body
 
