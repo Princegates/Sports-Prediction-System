@@ -134,11 +134,6 @@
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://soccaintel.com/predict/26117-vllaznia-shkoder-vs-vora</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://soccaintel.com/predict/80512-dinamo-tirana-vs-tirana</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -1140,6 +1135,36 @@
   </url>
   <url>
     <loc>https://soccaintel.com/predict/6640-us-lecce-vs-parma-calcio-1913</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/6638-atalanta-bc-vs-como-1907</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/2096-fulham-fc-vs-tottenham-hotspur-fc</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/2099-crystal-palace-fc-vs-chelsea-fc</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/2100-ipswich-town-fc-vs-coventry-city-fc</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/21876-ss-lazio-vs-fc-internazionale-milano</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/2092-leeds-united-fc-vs-manchester-city-fc</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
