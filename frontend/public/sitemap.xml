@@ -69,11 +69,6 @@
     <priority>0.3</priority>
   </url>
   <url>
-    <loc>https://soccaintel.com/predictions/albanian-superliga</loc>
-    <changefreq>daily</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
     <loc>https://soccaintel.com/predictions/belgian-pro-league</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
@@ -132,16 +127,6 @@
     <loc>https://soccaintel.com/predictions/welsh-premier-league</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/80512-dinamo-tirana-vs-tirana</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/26115-teuta-durres-vs-egnatia-rrogozhine</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
   </url>
   <url>
     <loc>https://soccaintel.com/predict/80043-barry-town-vs-penybont</loc>
@@ -1165,6 +1150,21 @@
   </url>
   <url>
     <loc>https://soccaintel.com/predict/2092-leeds-united-fc-vs-manchester-city-fc</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/6632-us-sassuolo-calcio-vs-udinese-calcio</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/6635-ssc-napoli-vs-cagliari-calcio</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/2093-manchester-united-fc-vs-newcastle-united-fc</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
