@@ -144,36 +144,6 @@
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://soccaintel.com/predict/80043-barry-town-vs-penybont</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/2061-aston-villa-fc-vs-leeds-united-fc</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/19960-bolton-wanderers-fc-vs-burnley-fc</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/25049-sheffield-utd-vs-middlesbrough-fc</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/33222-club-brugge-kv-vs-charleroi</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://soccaintel.com/predict/80044-trefelin-vs-briton-ferry</loc>
-    <changefreq>hourly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://soccaintel.com/predict/80045-caernarfon-town-vs-airbus-uk</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
@@ -1200,6 +1170,16 @@
   </url>
   <url>
     <loc>https://soccaintel.com/predict/46096-mons-calpe-vs-europa-point</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/24958-club-atletico-de-madrid-vs-real-racing-club-de-santander</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/6644-ac-monza-vs-frosinone-calcio</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
