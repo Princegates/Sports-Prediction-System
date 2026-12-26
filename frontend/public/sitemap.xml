@@ -79,6 +79,11 @@
     <priority>0.8</priority>
   </url>
   <url>
+    <loc>https://soccaintel.com/predictions/dutch-eredivisie</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
     <loc>https://soccaintel.com/predictions/english-championship</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
@@ -90,6 +95,16 @@
   </url>
   <url>
     <loc>https://soccaintel.com/predictions/french-ligue-1</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predictions/german-bundesliga</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predictions/gibraltar-premier-division</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
@@ -1165,6 +1180,26 @@
   </url>
   <url>
     <loc>https://soccaintel.com/predict/2093-manchester-united-fc-vs-newcastle-united-fc</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/22000-fc-twente-vs-fortuna-sittard</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/8503-borussia-dortmund-vs-1-fsv-mainz-05</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/4362-elche-cf-vs-getafe-cf</loc>
+    <changefreq>hourly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://soccaintel.com/predict/46096-mons-calpe-vs-europa-point</loc>
     <changefreq>hourly</changefreq>
     <priority>0.7</priority>
   </url>
